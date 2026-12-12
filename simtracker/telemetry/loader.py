@@ -161,13 +161,15 @@ def load_lmu_files(paths: list[str], links: list[bool] | None = None) -> pd.Data
     links = list(links) if links is not None else [True] * (len(frames) - 1)
     out = [frames[0]]
     t_end, lap_max = float(frames[0]["t"].iloc[-1]), int(frames[0]["lap"].max())
-    for fr, carries_on in zip(frames[1:], links):
+    dt_shift, dlap_shift = 0.0, 0                   # how far the file before was moved: a file that carries on from it was recorded on the same clock and
+    for fr, carries_on in zip(frames[1:], links):   # lap counter, so it has to be moved by the same amount (or its laps would land on top of earlier laps)
         if not carries_on:
+            dt_shift = (t_end + 5.0 - float(fr["t"].iloc[0])) if float(fr["t"].iloc[0]) <= t_end + 1.0 else 0.0
+            dlap_shift = (lap_max + 1 - int(fr["lap"].min())) if int(fr["lap"].min()) <= lap_max else 0
+        if dt_shift or dlap_shift:
             fr = fr.copy()
-            if float(fr["t"].iloc[0]) <= t_end + 1.0:
-                fr["t"] = fr["t"] + (t_end + 5.0 - float(fr["t"].iloc[0]))
-            if int(fr["lap"].min()) <= lap_max:
-                fr["lap"] = fr["lap"] + (lap_max + 1 - int(fr["lap"].min()))
+            fr["t"] = fr["t"] + dt_shift
+            fr["lap"] = fr["lap"] + dlap_shift
         out.append(fr)
         t_end, lap_max = max(t_end, float(fr["t"].iloc[-1])), max(lap_max, int(fr["lap"].max()))
     return pd.concat(out, ignore_index=True).sort_values("t", kind="stable", ignore_index=True)

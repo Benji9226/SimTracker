@@ -10,6 +10,11 @@ from simtracker import settings
 from simtracker.version import VERSION
 
 NOTES = [
+    {"version": "1.3.1", "title": "Missing laps fixed", "items": [
+        ("Laps that went missing are back", "When you drove several runs of the same car on the same track in one day, laps from different runs could get mixed up, and SimTracker "
+         "then left those laps out. Runs are now kept apart, so all your real laps show up again."),
+        ("No more warning messages", "The black window no longer fills up with warning lines."),
+    ]},
     {"version": "1.3.0", "title": "Setup page, in-game overlay and a new look", "items": [
         ("Overlay on top of the game", "Press \"Show overlay\" at the top of the page to get a small window over the game with a live graph of your throttle and brake "
          "and your speed. Yellow dots on the throttle line show traction control working, white dots on the brake line show ABS. The closer the dots, "

@@ -23,6 +23,7 @@ def _typical_length(lengths: pd.Series) -> float:
     joined together by mistake, e.g. when an online session is split in several files) or too short (a lap cut short) is then never mistaken
     for the track length, however many such laps there are, as long as most laps are normal."""
     v = lengths.dropna().to_numpy(float)
+    v = v[v > 0]                                                   # a lap with no distance at all (the car stood still) says nothing about the track
     if not len(v):
         return float("nan")
     close = np.abs(v[None, :] / v[:, None] - 1) <= 0.03          # close[i, j]: lap j is about as long as lap i
