@@ -88,3 +88,57 @@ class Live:
                 "throttle": min(max(throttle, 0.0), 1.0), "brake": min(max(brake, 0.0), 1.0),
                 "throttle_after_tc": min(max(thr_f, 0.0), 1.0) if aids_ok else None, "brake_after_abs": min(max(brk_f, 0.0), 1.0) if aids_ok else None,
                 "abs_active": bool(raw[746]) if aids_ok else None, "tc_active": bool(raw[747]) if aids_ok else None}
+
+
+# ---- lap timing: the scoring part of the block (about 5 updates a second) plus a few numbers of the player's telemetry slot ----
+_SCORING = 332 + 1300                    # where the scoring part begins
+_SCORING_INFO = 548                      # size of the track information at its start (track name, track length, number of cars ...)
+_VEHICLES = _SCORING + 548 + 12          # the cars: 104 records of 584 bytes
+_VEHICLE = 584
+# inside the scoring information: track name (64 bytes) at 0, track length (double) at 88, number of cars (int) at 104
+# inside a car record: id (int) at 0, name (64 bytes) at 36, laps done (short) at 100, sector (1 = first, 2 = second, 0 = third) at 102,
+#   distance around the lap (double) at 104, best sector 1 / best sector 1+2 / best lap at 128 / 136 / 144, last ... at 152 / 160 / 168,
+#   the current lap's sector 1 / sector 1+2 at 176 / 184 (when valid), is-player (1 byte) at 196, in the pits at 198, class (32 bytes) at 200
+
+
+def _text(raw: bytes, start: int, size: int) -> str:
+    return raw[start:start + size].split(b"\0")[0].decode("utf-8", "replace")
+
+
+def _read_lap(self) -> dict | None:
+    """What the lap timing overlays need: where the player is on the lap, how long the lap has run, the sector times the game keeps, and which
+    track and car it is. None while the game is not publishing a car."""
+    if not self._open():
+        return None
+    try:
+        has_car = ctypes.string_at(self._ptr + _TELEMETRY + 2, 1)[0]
+        idx = ctypes.string_at(self._ptr + _TELEMETRY + 1, 1)[0]
+        if not has_car or idx >= _SLOTS:
+            return None
+        slot = ctypes.string_at(self._ptr + _TELEMETRY + 4 + idx * _SLOT, 208)
+        info = ctypes.string_at(self._ptr + _SCORING, 112)
+        n = min(max(struct.unpack_from("<i", info, 104)[0], 0), _SLOTS)
+        car_id = struct.unpack_from("<i", slot, 0)[0]
+        rec = None
+        for i in ([self._scoring_slot] if getattr(self, "_scoring_slot", None) is not None else []) + list(range(n)):
+            raw = ctypes.string_at(self._ptr + _VEHICLES + i * _VEHICLE, 224)
+            if raw[196] and struct.unpack_from("<i", raw, 0)[0] == car_id:
+                self._scoring_slot, rec = i, raw
+                break
+    except (OSError, ValueError, struct.error):
+        return None
+    if rec is None:
+        return None
+    t, lap_start = struct.unpack_from("<d", slot, 12)[0], struct.unpack_from("<d", slot, 24)[0]
+    vx, vy, vz = struct.unpack_from("<3d", slot, 184)
+    g = lambda off: struct.unpack_from("<d", rec, off)[0]
+    out = {"t": t, "lap_no": struct.unpack_from("<i", slot, 20)[0], "lap_start": lap_start, "speed_ms": math.sqrt(vx * vx + vy * vy + vz * vz),
+           "track": _text(info, 0, 64), "track_len": struct.unpack_from("<d", info, 88)[0], "vehicle": _text(rec, 36, 64), "car_class": _text(rec, 200, 24),
+           "dist": g(104), "sector": struct.unpack_from("<b", rec, 102)[0], "in_pits": bool(rec[198]),
+           "best_s1": g(128), "best_s12": g(136), "best_lap": g(144), "last_s1": g(152), "last_s12": g(160), "last_lap": g(168), "cur_s1": g(176), "cur_s12": g(184)}
+    if not all(math.isfinite(v) for v in (t, lap_start, out["speed_ms"], out["dist"], out["track_len"])):
+        return None
+    return out
+
+
+Live.read_lap = _read_lap

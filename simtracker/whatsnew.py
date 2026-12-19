@@ -10,6 +10,14 @@ from simtracker import settings
 from simtracker.version import VERSION
 
 NOTES = [
+    {"version": "1.3.2", "title": "Delta bar and sector overlays", "items": [
+        ("Two new overlays", "The header now has three switches: Pedals, Delta bar and Sectors. Each is its own small window on top of the game that you drag where you want it. "
+         "The delta bar shows how far ahead (right, cyan) or behind (left, orange) a reference lap you are. Sectors lists S1, S2 and S3 with their times and gaps, and "
+         "the best, last and reference lap. They start from zero on every lap."),
+        ("Pick the reference lap with the Ref circle", "The lap you pick with a Ref circle on the Compare laps page is also the lap the delta overlays compare you with. "
+         "It can be a lap from the session or any saved lap, including friends' and rivals' laps. Without a pick they use your best lap on the track."),
+        ("Time gap chart", "The gap in the hover label of the time gap chart now shows three decimals with a plus or minus sign."),
+    ]},
     {"version": "1.3.1", "title": "Missing laps fixed", "items": [
         ("Laps that went missing are back", "When you drove several runs of the same car on the same track in one day, laps from different runs could get mixed up, and SimTracker "
          "then left those laps out. Runs are now kept apart, so all your real laps show up again."),

@@ -665,25 +665,121 @@ def _run_info(p: Path) -> dict | None:
     return out
 
 
-_overlay = {"proc": None}
+_overlay: dict = {}                               # kind ("pedals", "delta", "sectors") -> the process of that overlay window
+OVERLAY_KINDS = ("pedals", "delta", "sectors")
 
 
-def api_overlay(action: str | None = None) -> dict:
-    """Start or stop the overlay window (a separate process, see overlay.py), or just say whether it is running."""
-    proc = _overlay["proc"]
-    running = proc is not None and proc.poll() is None
-    if action == "start" and not running:
-        cmd = [sys.executable, "--overlay"] if FROZEN else [sys.executable, str(Path(__file__).resolve().parent.parent / "dashboard.py"), "--overlay"]
-        cmd += ["--parent", str(os.getpid())]                      # the overlay closes itself when this program closes
-        _overlay["proc"] = subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        running = True
-    elif action == "stop" and running:
-        proc.terminate()
-        running = False
-    return {"running": running}
+def _overlay_running() -> dict:
+    return {k: (_overlay.get(k) is not None and _overlay[k].poll() is None) for k in OVERLAY_KINDS}
 
 
-atexit.register(lambda: api_overlay("stop"))
+def api_overlay(kind: str | None = None, action: str | None = None) -> dict:
+    """Start or stop one overlay window (a separate process each, see overlay.py), or just say which are running."""
+    if kind in OVERLAY_KINDS:
+        running = _overlay_running()
+        if action == "start" and not running[kind]:
+            cmd = [sys.executable, "--overlay", kind] if FROZEN else [sys.executable, str(Path(__file__).resolve().parent.parent / "dashboard.py"), "--overlay", kind]
+            cmd += ["--parent", str(os.getpid()), "--port", str(PORT)]       # the overlay closes itself when this program closes
+            _overlay[kind] = subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        elif action == "stop" and running[kind]:
+            _overlay[kind].terminate()
+            try:
+                _overlay[kind].wait(timeout=1.0)                     # so the answer already says it is gone
+            except subprocess.TimeoutExpired:
+                pass
+    return _overlay_running()
+
+
+def _slug(text: str) -> str:
+    return profiles.slug(text or "")
+
+
+def _lap_label(meta: dict) -> str:
+    t = fmt_time(meta["lap_time"])
+    if meta.get("kind") == "friend":
+        return f"{meta.get('driver') or 'FRIEND'} {t}"
+    return f"{'BEST' if meta.get('kind') == 'best' else 'SAVED'} {t}"
+
+
+def api_overlay_ref(track: str, vehicle: str, car_class: str, length: float, known: str = "") -> dict:
+    """Which lap the delta overlays compare with, for the track and car the game is on: the lap picked in the dashboard when it is for this track,
+    otherwise your best lap on this track in this class. Also the sector lines remembered for the track.
+
+    Every answer carries a `token` that names the lap chosen. The overlays ask again every couple of seconds and pass the token they have (`known`): when
+    nothing changed, the answer is just {"same": true}, so a lap picked in the dashboard is taken over within a moment without sending the lap again."""
+    out = _overlay_ref(track, car_class, length)
+    if known and known == out["token"]:
+        return {"same": True, "token": known}
+    return out
+
+
+def _overlay_ref(track: str, car_class: str, length: float) -> dict:
+    cfg = settings.load()
+    lines = (cfg.get("sector_lines") or {}).get(f"{_slug(track)}|{round(length)}")
+    want = _slug(track)
+    picked = cfg.get("overlay_ref")
+    if picked and picked.get("ref") and want:
+        names = {_slug(picked.get("layout")), _slug(picked.get("track")), _slug(f"{picked.get('track')} {picked.get('layout')}")} - {""}
+        ref = picked["ref"]
+        if any(want == n or want in n or n in want for n in names) and (length <= 0 or abs(float(ref["length_m"]) / length - 1) < 0.05):
+            return {"ref": ref, "lines": lines, "note": "", "token": picked.get("token", "picked")}
+    ref = rivals.find_reference(track, car_class)
+    if ref:
+        return {"ref": {"label": "BEST " + fmt_time(ref["lap_time"]), "lap_time": ref["lap_time"], "length_m": float(ref["dist"][-1]),
+                        "dist": [round(float(x), 2) for x in ref["dist"]], "time": [round(float(x), 4) for x in ref["time"]]}, "lines": lines, "note": "",
+                "token": f"best:{ref['lap_time']}"}
+    return {"ref": None, "lines": lines, "note": f"nothing saved for {track or 'this track'}", "token": "none"}
+
+
+def api_overlay_lines(track: str, length: float, lines: list) -> dict:
+    """Remember where the two sector lines of a track are (as fractions of the lap), learned by the sectors overlay."""
+    if len(lines) != 2 or not all(isinstance(x, (int, float)) and 0 < x < 1 for x in lines) or not track:
+        raise ValueError("bad sector lines")
+    cfg = settings.load()
+    all_lines = dict(cfg.get("sector_lines") or {})
+    all_lines[f"{_slug(track)}|{round(length)}"] = [round(float(lines[0]), 5), round(float(lines[1]), 5)]
+    settings.save({"sector_lines": all_lines})
+    return {"ok": True}
+
+
+def api_overlay_set_ref(name: str, target: str) -> dict:
+    """The lap picked with a Ref circle on the Compare laps page also becomes the lap the delta overlays compare with. `target` is a lap of this session
+    (its number) or "saved:<id>" (your best, a saved lap, a friend's or a rival's). The lap's distance-and-time data is stored with the choice, so it
+    keeps working after the session's telemetry has been cleaned up."""
+    info = _info(name)["info"]
+    target = str(target)
+    if target.startswith("saved:"):
+        res = saved_laps.load_grid(info, target[len("saved:"):])
+        if not res:
+            raise ValueError("That saved lap no longer exists.")
+        meta, grid = res
+        label, lap_time = _lap_label(meta), float(meta["lap_time"])
+    else:
+        lap = int(target)
+        df = _df(name)
+        summary = lap_summary(df)
+        if lap not in summary.index or not bool(summary.loc[lap, "length_ok"]):
+            raise ValueError(f"Lap {lap} is not a full lap, so it can't be used as a reference.")
+        length = float(summary.loc[lap, "length_m"])
+        grid = lap_on_grid(df, lap, length, grid_points(length))
+        lap_time = float(summary.loc[lap, "lap_time"])
+        label = f"LAP {lap} {fmt_time(lap_time)}"
+    payload = {"label": label, "lap_time": lap_time, "length_m": float(grid["dist"].iloc[-1]),
+               "dist": [round(float(x), 2) for x in grid["dist"]], "time": [round(float(x), 4) for x in grid["time"]]}
+    settings.save({"overlay_ref": {"track": info.get("track"), "layout": info.get("layout"), "ref": payload,
+                                   "token": f"picked:{label}:{info.get('track')}:{info.get('layout')}:{target}"}})
+    return api_overlay_picked(name)
+
+
+def api_overlay_picked(name: str) -> dict:
+    """The label of the lap the overlays compare with when it belongs to the track of this session, else None."""
+    picked = settings.load().get("overlay_ref") or {}
+    cur = _info(name)["info"]
+    same = picked.get("ref") and picked.get("track") == cur.get("track") and picked.get("layout") == cur.get("layout")
+    return {"label": picked["ref"]["label"] if same else None}
+
+
+atexit.register(lambda: [api_overlay(k, "stop") for k in OVERLAY_KINDS])
 
 
 STATIC = {   # URL -> (file in web/, content type)
@@ -741,6 +837,10 @@ class Handler(BaseHTTPRequestHandler):
                 data = rivals.status()
             elif u.path == "/api/overlay":
                 data = api_overlay()
+            elif u.path == "/api/overlay/ref":
+                data = api_overlay_ref(q.get("track", ""), q.get("vehicle", ""), q.get("car_class", ""), float(q.get("length") or 0), q.get("known", ""))
+            elif u.path == "/api/overlay/picked":
+                data = api_overlay_picked(q["file"])
             elif u.path == "/api/whatsnew":
                 data = whatsnew.status(q.get("all") == "1")
             elif u.path == "/api/setup":
@@ -776,7 +876,11 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/sessions/delete":
                 data = api_delete_sessions(list(body.get("names") or []))
             elif path == "/api/overlay":
-                data = api_overlay(str(body.get("action", "")))
+                data = api_overlay(str(body.get("kind", "")), str(body.get("action", "")))
+            elif path == "/api/overlay/lines":
+                data = api_overlay_lines(str(body.get("track", "")), float(body.get("length") or 0), list(body.get("lines") or []))
+            elif path == "/api/overlay/ref/set":
+                data = api_overlay_set_ref(body["file"], str(body["target"]))
             elif path == "/api/whatsnew/seen":
                 whatsnew.mark_seen()
                 data = {"ok": True}

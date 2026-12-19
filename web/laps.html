@@ -132,6 +132,7 @@
     <div class="card">
       <h2>1 · Pick the laps to compare</h2>
       <div class="small" id="recStatus" role="status" style="margin:-2px 0 6px"></div>
+      <div class="small" id="ovlNote" style="margin:0 0 6px"></div>
       <div class="scroll laps"><table id="laps"><thead><tr><th class="rc" title="Reference: the lap you compare against (blue line)" style="color:#00e5ff">Ref</th><th class="rc" title="The lap you are checking (red line)" style="color:#ff5a36">Check</th><th>Lap</th><th class="num">Time</th><th class="num">vs best</th></tr></thead><tbody></tbody></table></div>
       <label class="small" title="Out laps, pit laps and laps with track limits. They can be compared, but never count as a best lap or in 'What to practise'."><input type="checkbox" id="hideBad"> Hide laps that don't count</label>
       <div class="actions">
@@ -336,7 +337,20 @@ async function loadSession(file, keep) {
   } finally { App.status(""); }
 }
 
+// The lap you pick with a Ref circle is also the lap the delta bar and sectors overlays compare you with.
+function showOverlayRef(r) {
+  $("ovlNote").textContent = r && r.label ? `Delta overlays compare with: ${r.label}. Change it with a Ref circle.`
+    : "Delta overlays compare with your best lap here. Pick another with a Ref circle.";
+}
+async function setOverlayRef() {
+  try { showOverlayRef(await apiPost("/api/overlay/ref/set", { file: S.file, target: String(S.target) })); } catch (e) { $("ovlNote").textContent = "The overlays could not use that lap: " + e.message; }
+}
+
 function renderLaps() {
+  if (S.ovlFor !== S.file) {                                          // what the overlays compare with, asked once per session
+    S.ovlFor = S.file;
+    api("/api/overlay/picked?file=" + encodeURIComponent(S.file)).then(showOverlayRef).catch(() => {});
+  }
   const clean = cleanLaps();
   const best = clean.length ? Math.min(...clean.map(l => l.time)) : null;
   const hide = $("hideBad").checked;
@@ -357,7 +371,7 @@ function renderLaps() {
     : `<tr class="sec"><td colspan="5">Faster laps by other drivers</td></tr><tr class="saved"><td colspan="5" style="white-space:normal;font-size:12px;opacity:.75;padding:6px 8px">None recorded for this track and class yet. Keep SimTracker open while you drive an online session: the 5 fastest laps by other drivers that beat your best are kept here. (On a track where you have no best lap yet, fast laps wait until your own lap is saved.)</td></tr>`) + savedRows(S.saved.filter(r => isFriend(r) && !isRival(r)), "Friends' laps");
   $("laps").querySelector("tbody").innerHTML = html;
   const body = $("laps").querySelector("tbody");
-  body.querySelectorAll("input.r-ref").forEach(r => r.onchange = () => { S.target = r.value.startsWith("saved:") ? r.value : +r.value; S.manual = true; renderLaps(); compare(); });
+  body.querySelectorAll("input.r-ref").forEach(r => r.onchange = () => { S.target = r.value.startsWith("saved:") ? r.value : +r.value; S.manual = true; setOverlayRef(); renderLaps(); compare(); });
   body.querySelectorAll("input.r-chk").forEach(r => r.onchange = () => { S.check = r.value.startsWith("saved:") ? r.value : +r.value; S.manual = true; renderLaps(); compare(); });
   body.querySelectorAll("tr.pick[data-lap]").forEach(tr => tr.onclick = e => {      // clicking the row itself picks the lap to check
     if (e.target.tagName === "INPUT") return;
@@ -528,7 +542,7 @@ function draw(d) {
   const single = d.single;
   const gears = [...(d.ref.gear || []), ...(d.other.gear || [])].filter(v => v != null);     // laps saved before gears were recorded have none
   const panels = [];
-  if (!single) panels.push({ k: "gap", title: "Time gap (s)", w: 0.26, hv: "%{y:+.3f} s" });
+  if (!single) panels.push({ k: "gap", title: "Time gap (s)", w: 0.26 });
   panels.push({ k: "speed", title: "Speed (km/h)", w: 0.30, hv: "%{y:.0f} km/h" });
   if (gears.length) panels.push({ k: "gear", title: "Gear", w: 0.17, gear: true, hv: "%{y:.0f}" });
   panels.push({ k: "throttle", title: "Throttle", w: 0.17, pct: true, hv: "%{y:.0%}" });
@@ -554,7 +568,9 @@ function draw(d) {
     const xa = "x" + ax, ya = "y" + ax;
     if (p.k === "gap") {
       traces.push(glow(d.dist, d.delta, "#ffb020", 2, xa, ya));
-      traces.push({ x: d.dist, y: d.delta, name: "Time gap", line: { color: "#ffb020", width: 1.8 }, fill: "tozeroy", fillcolor: "rgba(255,176,32,.12)", xaxis: xa, yaxis: ya, showlegend: false, hovertemplate: p.hv });
+      // (the sign is put in front by hand: the chart library ignores a "+" in the number format and then shows four decimals)
+      traces.push({ x: d.dist, y: d.delta, name: "Time gap", line: { color: "#ffb020", width: 1.8 }, fill: "tozeroy", fillcolor: "rgba(255,176,32,.12)", xaxis: xa, yaxis: ya, showlegend: false,
+        text: d.delta.map(v => v == null ? "" : (v < 0 ? "\u2212" : "+") + Math.abs(v).toFixed(3)), hovertemplate: "%{text} s" });
     } else {
       const shape = p.gear ? "hv" : "linear";           // gears change in steps
       if (d.ref[p.k]) { traces.push(glow(d.dist, d.ref[p.k], "#00e5ff", 1.6, xa, ya, shape)); traces.push({ x: d.dist, y: d.ref[p.k], name: targetLabel(single), line: { color: "#00e5ff", width: 1.6, shape }, xaxis: xa, yaxis: ya, showlegend: p.k === "speed", hovertemplate: p.hv }); }

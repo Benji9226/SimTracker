@@ -78,7 +78,10 @@ const App = {
           <ul class="dd-list" id="ddList" role="listbox" hidden></ul>
         </div>
         <button class="btn small-btn" id="manageBtn" title="Delete old telemetry sessions to free up space">Manage sessions…</button>
-        <button class="btn small-btn" id="overlayBtn" title="A small window on top of the game that draws your throttle, brake and speed (the game must run borderless or windowed)">Show overlay</button>
+        <span class="ovl-group" title="Small windows on top of the game (the game must run borderless or windowed)"><span class="ovl-lab">Overlays</span>
+          <button class="btn small-btn ovl" data-ovl="pedals" title="Throttle, brake and speed">Pedals</button>
+          <button class="btn small-btn ovl" data-ovl="delta" title="How far ahead or behind your reference lap you are">Delta bar</button>
+          <button class="btn small-btn ovl" data-ovl="sectors" title="Sector times and gaps, last, best and reference lap">Sectors</button></span>
         <span class="pill" id="status"></span>
         <button class="btn small-btn primary" id="updateBtn" hidden></button>
       </div>
@@ -96,9 +99,10 @@ const App = {
     $("sessions").onchange = e => App.choose(e.target.value, onSession);
     Dd.init();
     $("manageBtn").onclick = () => Manage.open(() => App.refresh());
-    const overlayShow = r => { $("overlayBtn").textContent = r.running ? "Hide overlay" : "Show overlay"; $("overlayBtn").dataset.on = r.running ? "1" : ""; };
+    const overlayShow = r => document.querySelectorAll("button.ovl").forEach(b => b.classList.toggle("on", !!r[b.dataset.ovl]));
     api("/api/overlay").then(overlayShow).catch(() => {});
-    $("overlayBtn").onclick = () => apiPost("/api/overlay", { action: $("overlayBtn").dataset.on ? "stop" : "start" }).then(overlayShow).catch(() => {});
+    document.querySelectorAll("button.ovl").forEach(b => b.onclick = () =>
+      apiPost("/api/overlay", { kind: b.dataset.ovl, action: b.classList.contains("on") ? "stop" : "start" }).then(overlayShow).catch(() => {}));
     Updates.start();
     WhatsNew.start();
     const poll = async () => {
