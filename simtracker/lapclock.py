@@ -44,6 +44,8 @@ class LapTracker:
         self.on_lines = on_lines                 # called with the two sector line fractions when they change
         self.track = None
         self.lap_no = None
+        self.timing = False                       # this is a real lap: it began at the line, on the track (not in the garage or the pit lane)
+        self._timed_before = True                 # ... and so was the lap before (True at first: that lap was before we were looking)
         self.d = 0.0                              # distance along the lap, metres (carried forward between the game's updates)
         self.tl = 0.0                             # time into the lap, seconds
         self.delta: float | None = None           # smoothed delta to the reference (+ behind), None without a reference
@@ -120,6 +122,8 @@ class LapTracker:
                 self._new_track()
             self.track = d["track"]
         if new_lap:
+            self._timed_before = mid_lap or self.timing
+            self.timing = not mid_lap
             self.lap_no = d["lap_no"]
             self._new_lap()
             # A lap that starts in front of us starts at the line, distance 0. The game's own distance still shows the end of the lap before for up to
@@ -133,6 +137,8 @@ class LapTracker:
                 self._dist_seen = d["dist"]
                 if abs(d["dist"] - self.d) < 0.2 * (track_len or 1e9):
                     self.d = d["dist"]
+        if d["in_pits"]:                                           # leaving the garage, or back in the pits: nothing is timed until you cross the line
+            self.timing = False
         self.tl = max(t - d["lap_start"], 0.0)
         self.series_t.append(self.tl)
         self.series_d.append(self.d)
@@ -162,6 +168,8 @@ class LapTracker:
             if frac is not None:
                 self.obs[0].append(frac)
                 self._refresh_lines()
+            if not self.timing:
+                return
             gap = self._gap(d["cur_s1"], self.lines[0])
             self.shown[0] = {"time": d["cur_s1"], "delta": None if gap is None else d["cur_s1"] - self._ref_sector(0)}
             self.cum[0] = gap
@@ -170,6 +178,8 @@ class LapTracker:
             if frac is not None:
                 self.obs[1].append(frac)
                 self._refresh_lines()
+            if not self.timing:
+                return
             t2 = d["cur_s12"] - d["cur_s1"]
             ref2 = self._ref_sector(1)
             self.shown[1] = {"time": t2, "delta": None if ref2 is None else t2 - ref2}
@@ -187,13 +197,15 @@ class LapTracker:
         if lap <= 0 or lap == self._last_lap_seen:
             return
         self._last_lap_seen = lap
+        if not self._timed_before:                                   # that was the lap out of the pits
+            return
         self.last = {"time": lap, "delta": None if not self.ref else lap - self.ref.lap_time}
         self.best_time = d["best_lap"] if d["best_lap"] > 0 else self.best_time
 
     # -- what the overlays draw --
     def running_sector_delta(self) -> float | None:
         """The gap gained or lost so far inside the sector you are in."""
-        if self.delta is None:
+        if self.delta is None or not self.timing:
             return None
         if self.sector == 0:
             return self.delta
@@ -203,7 +215,7 @@ class LapTracker:
     def sector_progress(self) -> float | None:
         """How far through the sector you are in (0..1), once the two sector lines are known."""
         d = self.d_info
-        if not d or not d["track_len"] > 100 or self.lines[0] is None:
+        if not d or not self.timing or not d["track_len"] > 100 or self.lines[0] is None:
             return None
         L = d["track_len"]
         a, b = [(0.0, self.lines[0]), (self.lines[0], self.lines[1]), (self.lines[1], 1.0)][self.sector]

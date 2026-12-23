@@ -497,7 +497,7 @@ class SectorsOverlay(LapOverlay):
         with self.lock:
             tr = self.tracker
             waiting = "WAITING FOR LE MANS ULTIMATE" if not self.connected else "NOT DRIVING" if self.latest is None else None
-            shown, running, sector, progress = [dict(s) for s in tr.shown], tr.running_sector_delta(), tr.sector, tr.sector_progress()
+            shown, running, sector, progress = [dict(s) for s in tr.shown], tr.running_sector_delta(), tr.sector if tr.timing else None, tr.sector_progress()
             last, best, ref, label = dict(tr.last), tr.best_time, tr.ref, self.ref_label
         d.text((12 * S, 14 * S), "DELTA", fill=CYAN, font=self.f_mid, anchor="lm")
         d.text(((w - 12) * S, 14 * S), ("vs " + label[:22]) if label else "no reference lap", fill=DIM, font=self.f_small, anchor="rm")

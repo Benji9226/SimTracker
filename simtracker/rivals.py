@@ -131,13 +131,22 @@ def sector_lines(grid: dict, s1, s2_total) -> list | None:
 
 
 # ------------------------------------------------------------------ your best lap = the bar and the map under the rivals' line
+LAYOUT_TOLERANCE = 0.004           # laps on one layout measure the same length to within a few metres
 _ref_cache: dict = {}              # file -> (time of the file, the saved lap in it)
 
 
-def find_reference(track_name: str, car_class: str) -> dict | None:
+def same_track(lap: dict, track_name: str, length: float = 0) -> bool:
+    """Was this lap driven on the layout the game is on now? One circuit can have several layouts of nearly the same length (Monza with and without its
+    first chicane: 5780 and 5745 m), so the circuit's name alone is not enough. When the game's track length is known it has to match too."""
+    want = slug(track_name or "")
+    if not length:
+        return want == slug(lap.get("layout") or lap.get("track") or "")
+    return want in (slug(lap.get("layout") or ""), slug(lap.get("track") or "")) and abs(float(lap["length_m"]) / length - 1) < LAYOUT_TOLERANCE
+
+
+def find_reference(track_name: str, car_class: str, length: float = 0) -> dict | None:
     """Your fastest saved lap (any car of this class) on the track the game calls `track_name` (the layout name): {info, lap_time, grid...}."""
     best = None
-    want = slug(track_name or "")
     for path in SAVED_DIR.glob("*/*/best.json") if SAVED_DIR.is_dir() else []:
         try:
             mtime = path.stat().st_mtime
@@ -148,8 +157,7 @@ def find_reference(track_name: str, car_class: str) -> dict | None:
         rec = _ref_cache[path][1]
         if not rec:
             continue
-        names = {slug(rec.get("layout") or ""), slug(rec.get("track") or "")}
-        if want not in names or not same_class(rec.get("car_class", ""), car_class) or "x" not in rec.get("grid", {}):
+        if not same_track(rec, track_name, length) or not same_class(rec.get("car_class", ""), car_class) or "x" not in rec.get("grid", {}):
             continue
         if best is None or rec["lap_time"] < best["lap_time"]:
             best = rec

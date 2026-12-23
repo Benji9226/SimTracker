@@ -346,7 +346,7 @@ async function loadSession(file, keep) {
 // The lap you pick with a Ref circle is also the lap the sectors overlay compares you with (the delta bar uses your best lap of the session).
 function showOverlayRef(r) {
   $("ovlNote").textContent = r && r.label ? `The Sectors overlay compares with: ${r.label}. Change it with a Ref circle.`
-    : "The Sectors overlay compares with your best lap here. Pick another with a Ref circle.";
+    : "The Sectors overlay compares with your own best lap here in this car class. Pick another with a Ref circle.";
 }
 async function setOverlayRef() {
   try { showOverlayRef(await apiPost("/api/overlay/ref/set", { file: S.file, target: String(S.target) })); }

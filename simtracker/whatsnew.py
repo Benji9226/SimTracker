@@ -14,7 +14,9 @@ NOTES = [
         ("Delta bar: your best lap of this session", "The delta bar now compares you with your own best lap of this session, and no longer runs off into huge minus numbers. "
          "It says NO LAP YET until you have finished one lap. The Ref circle on the Compare laps page now only sets the lap for the Sectors overlay."),
         ("Friends' laps can be imported again", "Importing a lap file from a friend always failed. It works now."),
-        ("Sectors overlay", "It forgets the old sector lines when you change track, and sectors without a gap yet are no longer drawn as a grey block."),
+        ("Sectors overlay: the right lap to compare with", "It compares you with your own best lap on this exact layout in the car class you are driving, until you pick "
+         "another lap with a Ref circle. Timing starts when you cross the start line, not when you leave the garage."),
+        ("Sectors overlay: fixes", "It forgets the old sector lines when you change track, and sectors without a gap yet are no longer drawn as a grey block."),
         ("Compare laps", "Clicking quickly between laps always shows the lap you clicked last, and deleting the lap you were checking no longer breaks the page."),
         ("Safer files and updates", "Settings and turn names can no longer be lost when saving goes wrong, and updating works in folders with letters like å or ø."),
     ]},

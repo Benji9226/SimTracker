@@ -101,7 +101,9 @@ top of every page; drag them where you want them and they remember the place.
 
 - **Pedals**: throttle, brake, speed and gear, with a mark when TC or ABS is working.
 - **Delta bar**: how far ahead or behind **your best lap of this session** you are. It says *NO LAP YET* until you have finished one lap.
-- **Sectors**: your three sector times and the gaps to a **reference lap**: the one you pick with a *Ref* circle on Compare laps, otherwise your best lap here.
+- **Sectors**: your three sector times and the gaps to a **reference lap**: your own best lap on this layout in the
+  car class you are driving, until you pick another lap with a *Ref* circle on Compare laps (that choice lasts until you close SimTracker). Timing starts
+  when you cross the start line; nothing is timed while you leave the garage or drive out of the pits.
 
 They only read the numbers the game shares with other programs; nothing is ever written to the game.
 
