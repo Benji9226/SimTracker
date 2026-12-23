@@ -9,11 +9,10 @@ for any lap of that track even when the measured length differs by a little.
 """
 from __future__ import annotations
 
-import json
 import re
 from datetime import datetime
 
-from simtracker import catalog
+from simtracker import catalog, jsonfile
 from simtracker.analysis.corners import detect_corners, steering_scale
 from simtracker.analysis.reconcile import reconcile
 from simtracker.paths import TRACKS_DIR
@@ -35,10 +34,7 @@ def _path(info: dict):
 
 
 def load(info: dict) -> dict | None:
-    try:
-        return json.loads(_path(info).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    return jsonfile.read(_path(info))
 
 
 def _to_zones(turns: list[dict], n: int) -> list[dict]:
@@ -77,13 +73,12 @@ def zones_for(info: dict, ref, length: float) -> list[dict]:
         "end_m": round(float(ref["dist"].iloc[c["end"]])),
     } for c in found]
     if known and prof is None and turns:
-        TRACKS_DIR.mkdir(parents=True, exist_ok=True)
-        _path(info).write_text(json.dumps({
+        jsonfile.write(_path(info), {
             "track": info.get("track"), "layout": info.get("layout"), "length_m": round(float(length), 1),
             "created": datetime.now().isoformat(timespec="seconds"), "detected_turns": detected,
             "note": "Found automatically from your fastest lap and checked against data/track_catalog.json. "
                     "You can rename turns here or on the page. Delete this file to find the turns again.",
-            "turns": turns}, indent=1), encoding="utf-8")
+            "turns": turns}, indent=1)
     return _to_zones(turns, n)
 
 
@@ -122,6 +117,6 @@ def rename_turn(info: dict, number: int, name: str) -> bool:
     for t in prof["turns"]:
         if t["number"] == number:
             t["name"] = name or original
-            _path(info).write_text(json.dumps(prof, indent=1), encoding="utf-8")
+            jsonfile.write(_path(info), prof, indent=1)
             return True
     return False

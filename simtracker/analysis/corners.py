@@ -89,6 +89,7 @@ def detect_corners(ref: pd.DataFrame, thr_frac: float = 0.15, peak_frac: float =
             i = j + 1
         else:
             i += 1
+
     def strong(a: int, b: int) -> bool:        # a real bend, not a gentle wobble
         return np.abs(st[a:b + 1]).max() >= strong_frac * scale
 

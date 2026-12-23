@@ -6,7 +6,6 @@ import pandas as pd
 
 from simtracker.analysis.laps import grid_points, lap_on_grid, lap_summary
 
-
 FASTEST_SHARE = 0.50      # the share of your clean laps (fastest first) that the turn page uses
 MIN_LAPS = 3
 MAX_SLOWER = 1.20         # a lap slower than this times the best lap is never used
@@ -48,6 +47,24 @@ def _on_ref_grid(ref: pd.DataFrame, lap: pd.DataFrame) -> pd.DataFrame:
     for c in ("time", "speed", "throttle", "brake", "steer"):
         out[c] = np.interp(x, lap["dist"].to_numpy(), lap[c].to_numpy())
     return pd.DataFrame(out)
+
+
+def _measure_turn(lap: pd.DataFrame, turn: dict) -> dict:
+    """One pass through one turn (its zone on the grid of `lap`)."""
+    s, e, a = turn["start"], turn["end"], turn["apex"]
+    t, spd, thr, brk, dist = (lap[c].to_numpy() for c in ("time", "speed", "throttle", "brake", "dist"))
+    inside = slice(s + 1, e + 1)
+    coast = float(np.diff(t[s:e + 1])[(thr[inside] < 0.05) & (brk[inside] < 0.05)].sum())
+    full = np.where(thr[a:e + 1] > 0.9)[0]
+    braking = np.where(brk[s:a + 1] > 0.2)[0]
+    return {"time": float(t[e] - t[s]), "min_speed": float(spd[s:e + 1].min()), "coast": coast, "exit_speed": float(spd[e]),
+            "brake_dist": float(dist[a] - dist[s + braking[0]]) if len(braking) else None,   # metres before the apex
+            "throttle_delay": float(t[a + full[0]] - t[a]) if len(full) else None}
+
+
+def _mean(rows: list[dict], key: str, digits: int) -> float | None:
+    vals = [r[key] for r in rows if r[key] is not None]
+    return round(float(np.mean(vals)), digits) if vals else None
 
 
 def turn_stats(df: pd.DataFrame, zones_for, saved: list | None = None) -> dict | None:
@@ -98,59 +115,30 @@ def turn_stats(df: pd.DataFrame, zones_for, saved: list | None = None) -> dict |
     saved_used = [s for s in saved_used if "saved:" + s["id"] in keep]
     grids = {k: grids[k] for k in keys}
 
-    per_lap = {}                      # lap -> per-turn measurements + straights time
-    for lap, g in grids.items():
-        t = g["time"].to_numpy()
-        thr, brk, spd = g["throttle"].to_numpy(), g["brake"].to_numpy(), g["speed"].to_numpy()
-        dist = g["dist"].to_numpy()
-        dt = np.diff(t, prepend=t[0])
-        rows = []
-        for c in corners:
-            s, e, a = c["start"], c["end"], c["apex"]
-            coast = float(dt[s + 1:e + 1][(thr[s + 1:e + 1] < 0.05) & (brk[s + 1:e + 1] < 0.05)].sum())
-            full = np.where(thr[a:e + 1] > 0.9)[0]
-            braking = np.where(brk[s:a + 1] > 0.2)[0]
-            rows.append({"time": float(t[e] - t[s]), "min_speed": float(spd[s:e + 1].min()), "coast": coast,
-                         "exit_speed": float(spd[e]),
-                         "brake_dist": float(dist[a] - dist[s + braking[0]]) if len(braking) else None,   # metres before the apex
-                         "throttle_delay": float(t[a + full[0]] - t[a]) if len(full) else None})
-        per_lap[lap] = {"turns": rows, "straights": float(t[-1] - sum(r["time"] for r in rows))}
+    passes = {k: [_measure_turn(grids[k], c) for c in corners] for k in keys}             # lap -> its pass through every turn
+    lap_total = {k: float(grids[k]["time"].iloc[-1]) for k in keys}
 
-    def avg(xs):
-        xs = [x for x in xs if x is not None]
-        return float(np.mean(xs)) if xs else None
+    def times_summary(times: list[float]) -> dict:
+        """Best, typical and spread of one part of the track over all laps (`times` in the order of `keys`)."""
+        best, mean, mine = min(times), float(np.mean(times)), times[keys.index(best_lap)]
+        return {"best": round(best, 3), "best_from": source[keys[times.index(best)]], "avg": round(mean, 3), "spread": round(max(times) - best, 3),
+                "in_best_lap": round(mine, 3), "lost_in_best_lap": round(mine - best, 3), "avg_loss": round(mean - best, 3)}
 
     turns = []
-    for k, c in enumerate(corners):
-        times = [per_lap[l]["turns"][k]["time"] for l in keys]
-        best = min(times)
-        turns.append({
-            "name": c["name"], "number": c["number"],
-            "best": round(best, 3), "best_from": source[keys[times.index(best)]],
-            "avg": round(float(np.mean(times)), 3), "spread": round(max(times) - best, 3),
-            "in_best_lap": round(per_lap[best_lap]["turns"][k]["time"], 3),
-            "lost_in_best_lap": round(per_lap[best_lap]["turns"][k]["time"] - best, 3),
-            "avg_loss": round(float(np.mean(times)) - best, 3),
-            "coast": round(avg([per_lap[l]["turns"][k]["coast"] for l in keys]), 3),
-            "throttle_delay": (None if avg([per_lap[l]["turns"][k]["throttle_delay"] for l in keys]) is None
-                               else round(avg([per_lap[l]["turns"][k]["throttle_delay"] for l in keys]), 3)),
-            "min_speed": round(avg([per_lap[l]["turns"][k]["min_speed"] for l in keys]), 1),
-            "insight": _insight([per_lap[l]["turns"][k] for l in keys], times),
-        })
-    st = [per_lap[l]["straights"] for l in keys]
-    straights = {"name": "Straights / between turns", "number": None, "best": round(min(st), 3),
-                 "best_from": source[keys[st.index(min(st))]], "avg": round(float(np.mean(st)), 3),
-                 "spread": round(max(st) - min(st), 3),
-                 "in_best_lap": round(per_lap[best_lap]["straights"], 3),
-                 "lost_in_best_lap": round(per_lap[best_lap]["straights"] - min(st), 3),
-                 "avg_loss": round(float(np.mean(st)) - min(st), 3), "coast": None,
-                 "throttle_delay": None, "min_speed": None, "insight": None}
+    for n, c in enumerate(corners):
+        rows = [passes[k][n] for k in keys]
+        times = [r["time"] for r in rows]
+        turns.append({"name": c["name"], "number": c["number"], **times_summary(times),
+                      "coast": _mean(rows, "coast", 3), "throttle_delay": _mean(rows, "throttle_delay", 3), "min_speed": _mean(rows, "min_speed", 1),
+                      "insight": _insight(rows, times)})
+    between = [lap_total[k] - sum(r["time"] for r in passes[k]) for k in keys]
+    straights = {"name": "Straights / between turns", "number": None, **times_summary(between), "coast": None, "throttle_delay": None, "min_speed": None, "insight": None}
     ideal = sum(t["best"] for t in turns) + straights["best"]
-    best_key = min(keys, key=lambda k: float(grids[k]["time"].iloc[-1]))     # fastest lap of all, saved ones included
-    best_total, best_time = float(grids[best_key]["time"].iloc[-1]), source[best_key]["lap_time"]
-    ranked = sorted(turns, key=lambda t: -t["avg_loss"])
+    best_key = min(keys, key=lap_total.get)                  # fastest lap of all, saved ones included
+    best_total, best_time = lap_total[best_key], source[best_key]["lap_time"]
+    worst = [t["number"] for t in sorted(turns, key=lambda t: -t["avg_loss"])[:3]]
     for t in turns:
-        t["focus"] = t["number"] in [r["number"] for r in ranked[:3]] and t["avg_loss"] > 0.02
+        t["focus"] = t["number"] in worst and t["avg_loss"] > 0.02
     return {"laps": [k for k in keys if isinstance(k, int)], "n_laps": len(keys), "n_session": len(keys) - len(saved_used),
             "saved_used": saved_used, "best_lap": best_lap, "best_from": source[best_key], "best_time": float(best_time),
             "ideal_time": round(float(ideal) - (best_total - float(best_time)), 3),

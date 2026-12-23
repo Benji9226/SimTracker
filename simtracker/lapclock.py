@@ -7,7 +7,7 @@ It works from the numbers in live.py (`Live.read_lap`):
   * delta = your time into the lap - the reference lap's time at the same distance. Behind is positive (+), ahead is negative (-).
   * sector times come from the game (exact). The positions of the two sector lines are learned while you drive: at the moment a sector ends, the game
     says how long it took, and the distance at that moment of the lap is looked up in the distance trace of your own lap. They are kept as a fraction
-    of the track length, averaged over laps, and remembered (see /api/overlay/ref).
+    of the track length, averaged over laps, and remembered (see overlaycontrol.py).
 
 Nothing here touches the game or the screen; the overlays only draw what this says.
 """
@@ -41,28 +41,37 @@ class Reference:
 
 class LapTracker:
     def __init__(self, on_lines=None):
-        self.ref: Reference | None = None
         self.on_lines = on_lines                 # called with the two sector line fractions when they change
+        self.track = None
         self.lap_no = None
         self.d = 0.0                              # distance along the lap, metres (carried forward between the game's updates)
         self.tl = 0.0                             # time into the lap, seconds
         self.delta: float | None = None           # smoothed delta to the reference (+ behind), None without a reference
-        self.series_t: list[float] = []
-        self.series_d: list[float] = []
         self.sector = 0                           # 0, 1, 2: the sector you are in now (first, second, third)
-        self.shown = [{"time": None, "delta": None} for _ in range(3)]       # the last finished time and gap of each sector
-        self.cum = [None, None]                   # the gap to the reference at the end of sector 1 and of sector 2, this lap
-        self.lines: list[float | None] = [None, None]
-        self.saved_lines: list[float | None] = [None, None]
-        self.obs: list[list[float]] = [[], []]
-        self.last = {"time": None, "delta": None}  # the lap you just finished
-        self.best_time: float | None = None
         self.d_info: dict | None = None
         self._t_prev = None
         self._dist_seen = None
-        self._last_lap_seen = None
+        self._new_lap()
+        self._new_session()
+        self._new_track()
 
     # -- setup --
+    def _new_lap(self) -> None:
+        self.series_t, self.series_d = [], []
+        self.shown = [{"time": None, "delta": None} for _ in range(3)]       # the time and gap of each sector you finished this lap
+        self.cum = [None, None]                   # the gap to the reference at the end of sector 1 and of sector 2, this lap
+
+    def _new_session(self) -> None:
+        self.last = {"time": None, "delta": None}  # the lap you just finished
+        self.best_time: float | None = None
+        self._last_lap_seen = None
+
+    def _new_track(self) -> None:
+        self.ref: Reference | None = None
+        self.lines: list[float | None] = [None, None]                        # where the two sector lines are, as fractions of the lap
+        self.saved_lines: list[float | None] = [None, None]                  # ... as remembered from earlier sessions
+        self.obs: list[list[float]] = [[], []]                               # ... as seen on the laps driven now
+
     def set_reference(self, ref: Reference | None, lines=None) -> None:
         self.ref = ref
         if lines and len(lines) == 2 and all(isinstance(x, (int, float)) for x in lines):
@@ -71,12 +80,12 @@ class LapTracker:
 
     def _refresh_lines(self) -> None:
         new = []
-        for i in (0, 1):
-            new.append(float(np.median(self.obs[i])) if len(self.obs[i]) >= MIN_LINE_LAPS else (self.saved_lines[i] if self.saved_lines[i] is not None else
-                       (float(np.median(self.obs[i])) if self.obs[i] else None)))
+        for seen, saved in zip(self.obs, self.saved_lines):
+            use_saved = saved is not None and len(seen) < MIN_LINE_LAPS
+            new.append(saved if use_saved else float(np.median(seen)) if seen else None)
         changed = self.lines != new
         self.lines = new
-        if changed and self.on_lines and all(x is not None for x in new) and len(self.obs[0]) >= 1 and len(self.obs[1]) >= 1:
+        if changed and self.on_lines and all(self.obs):
             self.on_lines(list(new))
 
     # -- sector references --
@@ -84,12 +93,11 @@ class LapTracker:
         """How long the reference lap took in sector i (0, 1, 2), or None when the sector lines are not known yet."""
         if not self.ref or self.lines[0] is None or (i > 0 and self.lines[1] is None):
             return None
-        a, b = self.ref.time_at(self.lines[0]), self.ref.time_at(self.lines[1]) if self.lines[1] is not None else None
+        first = self.ref.time_at(self.lines[0])
         if i == 0:
-            return a
-        if i == 1:
-            return b - a
-        return self.ref.lap_time - b
+            return first
+        second = self.ref.time_at(self.lines[1])
+        return second - first if i == 1 else self.ref.lap_time - second
 
     # -- the stream of readings --
     def update(self, d: dict) -> bool:
@@ -99,22 +107,32 @@ class LapTracker:
             return False
         track_len = d["track_len"] if d["track_len"] > 100 else None
         self.d_info = d
-        new_lap = d["lap_no"] != self.lap_no or (self._t_prev is not None and t < self._t_prev)
+        restarted = self._t_prev is not None and t < self._t_prev
+        mid_lap = self.lap_no is None or restarted               # the first reading, or a new session: we were not there when the lap began
+        new_lap = d["lap_no"] != self.lap_no or restarted
         dt = 0.0 if self._t_prev is None else min(max(t - self._t_prev, 0.0), 0.1)
         self._t_prev = t
+        if restarted:
+            self._new_session()
+        if d["track"] != self.track:
+            if self.track is not None:                           # another track: what was learned on the last one says nothing here
+                self._new_session()
+                self._new_track()
+            self.track = d["track"]
         if new_lap:
             self.lap_no = d["lap_no"]
-            self.series_t, self.series_d = [], []
-            self.cum = [None, None]
-            self.shown = [{"time": None, "delta": None} for _ in range(3)]      # a new lap starts from zero: the sectors fill in as you finish them
-            self.d = d["dist"]
+            self._new_lap()
+            # A lap that starts in front of us starts at the line, distance 0. The game's own distance still shows the end of the lap before for up to
+            # a fifth of a second (it updates five times a second), so it is not used until it changes.
+            self.d = d["dist"] if mid_lap else 0.0
             self._dist_seen = d["dist"]
             self.sector = {1: 0, 2: 1, 0: 2}.get(d["sector"], 0)
         else:
             self.d += d["speed_ms"] * dt
-            if d["dist"] != self._dist_seen:                       # the game's own figure just changed: use it
+            if d["dist"] != self._dist_seen:                       # the game's own figure just changed: use it, unless it is far from where we are (a glitch)
                 self._dist_seen = d["dist"]
-                self.d = d["dist"]
+                if abs(d["dist"] - self.d) < 0.2 * (track_len or 1e9):
+                    self.d = d["dist"]
         self.tl = max(t - d["lap_start"], 0.0)
         self.series_t.append(self.tl)
         self.series_d.append(self.d)
@@ -182,20 +200,56 @@ class LapTracker:
         base = self.cum[self.sector - 1]
         return None if base is None else self.delta - base
 
+    def sector_progress(self) -> float | None:
+        """How far through the sector you are in (0..1), once the two sector lines are known."""
+        d = self.d_info
+        if not d or not d["track_len"] > 100 or self.lines[0] is None:
+            return None
+        L = d["track_len"]
+        a, b = [(0.0, self.lines[0]), (self.lines[0], self.lines[1]), (self.lines[1], 1.0)][self.sector]
+        if b is None or a is None or b <= a:
+            return None
+        return min(max((self.d / L - a) / (b - a), 0.0), 1.0)
 
-def _sector_progress(self) -> float | None:
-    """How far through the sector you are in (0..1), once the two sector lines are known."""
-    d = self.d_info
-    if not d or not d["track_len"] > 100 or self.lines[0] is None:
-        return None
-    L = d["track_len"]
-    a, b = [(0.0, self.lines[0]), (self.lines[0], self.lines[1]), (self.lines[1], 1.0)][self.sector]
-    if b is None or a is None or b <= a:
-        return None
-    return min(max((self.d / L - a) / (b - a), 0.0), 1.0)
 
+class SessionBestTracker(LapTracker):
+    """A lap clock that compares you with your own fastest lap of this session. It records each lap as you drive it, so it only knows the laps
+    driven while it was running. A lap counts when the game gave it a time, you saw all of it from the line, and it did not touch the pit lane."""
 
-LapTracker.sector_progress = _sector_progress
+    def _new_session(self) -> None:
+        super()._new_session()
+        self.ref = None
+        self._pending = None                   # the lap just finished, waiting for the game to report its time
+        self._previous_last = None
+        self._pits = False
+
+    def update(self, d: dict) -> bool:
+        if self._t_prev is not None and d["t"] == self._t_prev:
+            return False
+        if (self._t_prev is not None and d["t"] < self._t_prev) or (self.track is not None and d["track"] != self.track):
+            self._new_session()                # (before the lap in progress is looked at: it belongs to the session that ended)
+            self.lap_no = None
+        if self.lap_no is not None and d["lap_no"] != self.lap_no:
+            whole = self.series_t and self.series_t[0] < 1.0 and not self._pits
+            self._pending = (list(self.series_t), list(self.series_d), self._previous_last) if whole else None
+            self._pits = False
+        super().update(d)
+        self._pits = self._pits or d["in_pits"]
+        if self._pending and d["last_lap"] != self._pending[2]:
+            times, dists, _ = self._pending
+            self._pending = None
+            self._keep(times, dists, d["last_lap"], d["track_len"])
+        self._previous_last = d["last_lap"]
+        return True
+
+    def _keep(self, times: list, dists: list, lap_time: float, length: float) -> None:
+        if lap_time <= 0 or length <= 100 or (self.ref and lap_time >= self.ref.lap_time):
+            return
+        if not dists or dists[0] > 0.2 * length or max(dists) < 0.9 * length:      # not a clean trace of a whole lap: do not use it
+            return
+        dist = np.clip(np.maximum.accumulate(np.array(dists, dtype=float)), 0.0, length)
+        self.ref = Reference({"label": "SESSION BEST", "lap_time": lap_time, "length_m": length,
+                              "dist": np.r_[0.0, dist, length], "time": np.r_[0.0, np.array(times, dtype=float), lap_time]})
 
 
 class RefClient:
@@ -205,7 +259,7 @@ class RefClient:
         self.base = f"http://127.0.0.1:{port}"
 
     def fetch(self, d: dict, known: str = "") -> dict | None:
-        q = urllib.parse.urlencode({"track": d["track"], "vehicle": d["vehicle"], "car_class": d["car_class"], "length": round(d["track_len"]), "known": known})
+        q = urllib.parse.urlencode({"track": d["track"], "car_class": d["car_class"], "length": round(d["track_len"]), "known": known})
         try:
             with urllib.request.urlopen(f"{self.base}/api/overlay/ref?{q}", timeout=4) as r:
                 return json.loads(r.read().decode("utf-8"))

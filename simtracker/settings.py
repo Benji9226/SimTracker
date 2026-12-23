@@ -1,11 +1,13 @@
 """Your settings (data/settings.json). The file is created with these defaults the first time it is needed."""
 from __future__ import annotations
 
-import json
+import threading
 
+from simtracker import jsonfile
 from simtracker.paths import DATA_DIR
 
 _FILE = DATA_DIR / "settings.json"
+_lock = threading.Lock()
 DEFAULTS = {
     "_note": "telemetry_cleanup_days: telemetry session files in the game's Telemetry folder that have not been "
              "written to for this many days are deleted automatically (0 = never delete anything). "
@@ -15,25 +17,26 @@ DEFAULTS = {
 
 
 def load() -> dict:
-    try:
-        data = json.loads(_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {}
-        try:
-            _FILE.write_text(json.dumps(DEFAULTS, indent=2) + "\n", encoding="utf-8")
-        except OSError:
-            pass
-    return {**DEFAULTS, **data}
+    data = jsonfile.read(_FILE)
+    if data is None and not _FILE.exists():
+        _write(DEFAULTS)
+    return {**DEFAULTS, **(data or {})}
 
 
 def save(patch: dict) -> None:
     """Change some of your settings (the others stay as they are)."""
+    with _lock:
+        data = jsonfile.read(_FILE)
+        if data is None and _FILE.exists():             # there is a file but it can't be read: keep it aside, it may hold settings you want back
+            try:
+                _FILE.replace(_FILE.with_name("settings.unreadable.json"))
+            except OSError:
+                return
+        _write({**(data if data is not None else DEFAULTS), **patch})
+
+
+def _write(data: dict) -> None:
     try:
-        data = json.loads(_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = dict(DEFAULTS)
-    data.update(patch)
-    try:
-        _FILE.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        jsonfile.write(_FILE, data, indent=2)
     except OSError:
         pass

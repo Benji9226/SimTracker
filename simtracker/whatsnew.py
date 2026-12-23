@@ -10,6 +10,14 @@ from simtracker import settings
 from simtracker.version import VERSION
 
 NOTES = [
+    {"version": "1.3.3", "title": "Delta bar change and bug fixes", "items": [
+        ("Delta bar: your best lap of this session", "The delta bar now compares you with your own best lap of this session, and no longer runs off into huge minus numbers. "
+         "It says NO LAP YET until you have finished one lap. The Ref circle on the Compare laps page now only sets the lap for the Sectors overlay."),
+        ("Friends' laps can be imported again", "Importing a lap file from a friend always failed. It works now."),
+        ("Sectors overlay", "It forgets the old sector lines when you change track, and sectors without a gap yet are no longer drawn as a grey block."),
+        ("Compare laps", "Clicking quickly between laps always shows the lap you clicked last, and deleting the lap you were checking no longer breaks the page."),
+        ("Safer files and updates", "Settings and turn names can no longer be lost when saving goes wrong, and updating works in folders with letters like å or ø."),
+    ]},
     {"version": "1.3.2", "title": "Delta bar and sector overlays", "items": [
         ("Two new overlays", "The header now has three switches: Pedals, Delta bar and Sectors. Each is its own small window on top of the game that you drag where you want it. "
          "The delta bar shows how far ahead (right, cyan) or behind (left, orange) a reference lap you are. Sectors lists S1, S2 and S3 with their times and gaps, and "

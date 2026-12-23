@@ -8,6 +8,12 @@ async function api(path) {
   return j;
 }
 
+// A lap time in seconds as m:ss.mmm.
+function lapT(s) {
+  if (s == null) return "–";
+  const ms = Math.round(s * 1000), m = Math.floor(ms / 60000);
+  return m + ":" + ((ms - m * 60000) / 1000).toFixed(3).padStart(6, "0");
+}
 
 // The session picker: a dropdown that shows about 5 sessions and scrolls for the rest. The real <select id="sessions"> stays (hidden) as the
 // list the rest of the page code reads and sets; this draws it and passes clicks back to it.
@@ -80,7 +86,7 @@ const App = {
         <button class="btn small-btn" id="manageBtn" title="Delete old telemetry sessions to free up space">Manage sessions…</button>
         <span class="ovl-group" title="Small windows on top of the game (the game must run borderless or windowed)"><span class="ovl-lab">Overlays</span>
           <button class="btn small-btn ovl" data-ovl="pedals" title="Throttle, brake and speed">Pedals</button>
-          <button class="btn small-btn ovl" data-ovl="delta" title="How far ahead or behind your reference lap you are">Delta bar</button>
+          <button class="btn small-btn ovl" data-ovl="delta" title="How far ahead or behind your best lap of this session you are">Delta bar</button>
           <button class="btn small-btn ovl" data-ovl="sectors" title="Sector times and gaps, last, best and reference lap">Sectors</button></span>
         <span class="pill" id="status"></span>
         <button class="btn small-btn primary" id="updateBtn" hidden></button>
@@ -105,7 +111,7 @@ const App = {
       apiPost("/api/overlay", { kind: b.dataset.ovl, action: b.classList.contains("on") ? "stop" : "start" }).then(overlayShow).catch(() => {}));
     Updates.start();
     WhatsNew.start();
-    const poll = async () => {
+    const look = async () => {
       const list = await api("/api/sessions");
       App.sessions = list;
       App.labels = Object.fromEntries(list.map(s => [s.name, s.label || s.name]));
@@ -119,7 +125,7 @@ const App = {
       const first = App.known === "";
       App.known = sig;
       const sel = $("sessions");
-      sel.innerHTML = list.map(s => `<option value="${s.name}">${s.label || s.name}</option>`).join("");
+      sel.innerHTML = list.map(s => `<option value="${esc(s.name)}">${esc(s.label || s.name)}</option>`).join("");
       if (!list.length) {
         if (App.file) { try { sessionStorage.removeItem("simtracker.file"); } catch (e) {} location.reload(); return; }   // the last session was just deleted: start over
         if ($("msg")) $("msg").textContent = "No sessions found. Drive a lap in the game and it will show up here.";
@@ -137,7 +143,13 @@ const App = {
       if (first || want !== App.file) await App.choose(want, onSession);
       else if (changed) await onSession(want, true);       // the session on screen grew: refresh it (if it can't be read right now, the old view stays)
     };
-    App.refresh = () => { App.known = ""; return poll().catch(() => {}); };      // look at the session list again right now
+    let looking = null;                                     // opening a big session can take longer than 5 seconds: never look twice at the same time
+    const poll = () => looking || (looking = look().finally(() => { looking = null; }));
+    App.refresh = async () => {                             // look at the session list again right now
+      if (looking) await looking.catch(() => {});
+      App.known = "";
+      return poll().catch(() => {});
+    };
     poll().catch(e => App.status("Error: " + e.message));
     setInterval(() => poll().catch(() => {}), 5000);
   },
@@ -183,6 +195,7 @@ const App = {
   async carline(file) {
     try {
       const { info } = await api("/api/info?file=" + encodeURIComponent(file));
+      if (file !== App.file) return;                        // another session was opened meanwhile
       $("carline").innerHTML =
         `<span class="car">${esc(info.car_model || info.car || "Unknown car")}</span>` +
         (info.car_class ? `<span class="badge">${esc(info.car_class)}</span>` : "") +
@@ -305,8 +318,6 @@ const Manage = {
   },
 };
 
-// "Update application": shown in the top right corner when a newer version is published. Pressing it closes the program,
-// downloads the new version and starts it again; this page waits for it and reloads itself.
 // "What's new": a window with the notes of the version you just got, shown once (and from the link at the bottom of every page).
 const WhatsNew = {
   async start() {
@@ -330,6 +341,8 @@ const WhatsNew = {
   },
 };
 
+// "Update application": shown in the top right corner when a newer version is published. Pressing it closes the program,
+// downloads the new version and starts it again; this page waits for it and reloads itself.
 const Updates = {
   info: null,
   async start() {

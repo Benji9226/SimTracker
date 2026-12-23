@@ -1,11 +1,11 @@
 """Car, class, track and session type for a session file."""
 from __future__ import annotations
 
-import json
+import html
 import re
-import shutil
 from pathlib import Path
 
+from simtracker import jsonfile
 from simtracker.paths import CARS_FILE
 from simtracker.telemetry.loader import open_db
 
@@ -32,15 +32,12 @@ def _scan_results(results_dir: Path) -> None:
             _seen_results.discard(f.name)
             continue
         for veh, car in _ENTRY.findall(text):
-            _catalog[veh.strip()] = car.strip()
+            _catalog[html.unescape(veh).strip()] = html.unescape(car).strip()
 
 
 def car_model(session_path: str, car_name: str) -> str:
     """Model for a team entry: manual overrides in cars.json first, then the game's results files."""
-    try:
-        manual = json.loads(CARS_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        manual = {}
+    manual = jsonfile.read(CARS_FILE) or {}
     if car_name in manual:
         return manual[car_name]
     if car_name not in _catalog:
@@ -49,19 +46,13 @@ def car_model(session_path: str, car_name: str) -> str:
 
 
 def read_info(path: str) -> dict:
-    con, tmp = open_db(path)
-    try:
+    with open_db(path) as con:
         meta = dict(con.execute("SELECT key, value FROM metadata").fetchall())
-        info = {
-            "car": meta.get("CarName", ""), "car_model": car_model(path, meta.get("CarName", "")),
-            "car_class": meta.get("CarClass", ""),
-            "track": meta.get("TrackName", ""), "layout": meta.get("TrackLayout", ""),
-            "session_type": meta.get("SessionType", ""),
-            "conditions": meta.get("WeatherConditions", ""),
-            "recorded": re.sub(r"T(\d\d)_(\d\d)_(\d\d)Z", r" \1:\2:\3 UTC", meta.get("RecordingTime", "")),
-        }
-        return {"info": info}
-    finally:
-        con.close()
-        if tmp:
-            shutil.rmtree(tmp, ignore_errors=True)
+    return {"info": {
+        "car": meta.get("CarName", ""), "car_model": car_model(path, meta.get("CarName", "")),
+        "car_class": meta.get("CarClass", ""),
+        "track": meta.get("TrackName", ""), "layout": meta.get("TrackLayout", ""),
+        "session_type": meta.get("SessionType", ""),
+        "conditions": meta.get("WeatherConditions", ""),
+        "recorded": re.sub(r"T(\d\d)_(\d\d)_(\d\d)Z", r" \1:\2:\3 UTC", meta.get("RecordingTime", "")),
+    }}

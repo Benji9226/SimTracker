@@ -22,6 +22,11 @@ from simtracker.analysis.laps import grid_points, lap_on_grid
 MAX_FILL_POINTS = 60           # about 350 m: the longest stretch of one edge that is filled in from its neighbours
 FIELDS = ("cx", "cy", "left", "right")
 COUNT_CAP = 200                # a point is the average of at most about this many laps: enough for a clear picture, and it stays bounded
+OUTLIER_WINDOW = 9             # points (about 50 m): a reading that differs from the middle of its neighbours by more than OUTLIER_M is thrown away
+OUTLIER_M = 0.8
+EDGE_SIGMA = 2.5               # points (about 15 m): how much the edges are smoothed along the track
+CENTRE_SIGMA = 1.0
+MIN_WIDTH_M = 4.0
 
 
 def _fill(a: np.ndarray, max_gap: int) -> np.ndarray:
@@ -36,13 +41,6 @@ def _fill(a: np.ndarray, max_gap: int) -> np.ndarray:
 
 def _smooth(a: np.ndarray, k: int = 5) -> np.ndarray:
     return np.convolve(np.r_[[a[0]] * k, a, [a[-1]] * k], np.ones(k) / k, "same")[k:-k]
-
-
-OUTLIER_WINDOW = 9             # points (about 50 m): a reading that differs from the middle of its neighbours by more than OUTLIER_M is thrown away
-OUTLIER_M = 0.8
-EDGE_SIGMA = 2.5               # points (about 15 m): how much the edges are smoothed along the track
-CENTRE_SIGMA = 1.0
-MIN_WIDTH_M = 4.0
 
 
 def _circular(a: np.ndarray, r: int) -> np.ndarray:
@@ -73,7 +71,7 @@ def _drop_outliers(a: np.ndarray, window: int = OUTLIER_WINDOW, tol: float = OUT
     return np.where(ok & (np.abs(a - med) > tol), np.nan, a)
 
 
-def _right_normal(x: np.ndarray, y: np.ndarray):
+def right_normal(x: np.ndarray, y: np.ndarray):
     """Unit vector to the right of the direction of travel (x east, y north) along a path."""
     tx, ty = np.gradient(_smooth(x)), np.gradient(_smooth(y))
     norm = np.hypot(tx, ty)
@@ -87,7 +85,7 @@ def observe_lap(g) -> dict | None:
     if not all(c in g.columns for c in ("x", "y", "lateral", "edge")):
         return None
     x, y, lat, edge = (g[c].to_numpy(float) for c in ("x", "y", "lateral", "edge"))
-    rx, ry = _right_normal(x, y)
+    rx, ry = right_normal(x, y)
     left = np.where(edge < 0, edge, np.nan)
     right = np.where(edge > 0, edge, np.nan)
     return {"cx": x - lat * rx, "cy": y - lat * ry, "left": left, "right": right}
@@ -142,7 +140,7 @@ def solve(acc: Accumulator, clean: bool = True) -> dict | None:
         return None
     if clean:
         cx, cy = _smooth_loop(cx, CENTRE_SIGMA), _smooth_loop(cy, CENTRE_SIGMA)
-    rx, ry = _right_normal(cx, cy)
+    rx, ry = right_normal(cx, cy)
     left, right = mean["left"], mean["right"]
     if clean:
         left, right = _drop_outliers(left), _drop_outliers(right)

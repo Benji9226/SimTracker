@@ -27,8 +27,8 @@ import urllib.request
 
 import numpy as np
 
-from simtracker.analysis.laps import grid_points
-from simtracker.analysis.edges import _right_normal as right_normal
+from simtracker import jsonfile
+from simtracker.analysis.edges import right_normal
 from simtracker.paths import PENDING_DIR, SAVED_DIR
 from simtracker.storage import saved_laps
 from simtracker.storage.profiles import slug
@@ -52,12 +52,12 @@ def same_class(a: str, b: str) -> bool:
 # ------------------------------------------------------------------ what the game says, reduced to what is needed
 def normalize(c: dict) -> dict:
     """One car of `standings` as a small dict. Names, IDs and teams are not copied."""
-    pos, vel = c.get("carPosition") or {}, c.get("carVelocity") or {}
     return {
         "id": str(c.get("carNumber") or c.get("slotID")), "carClass": c.get("carClass"), "player": bool(c.get("player")),
         "lapDistance": c.get("lapDistance"), "lapsCompleted": c.get("lapsCompleted"), "timeIntoLap": c.get("timeIntoLap"),
-        "v": vel.get("velocity"), "pathLateral": c.get("pathLateral"), "trackEdge": c.get("trackEdge"),
-        "lastLapTime": c.get("lastLapTime"), "lastSectorTime1": c.get("lastSectorTime1"), "lastSectorTime2": c.get("lastSectorTime2"), "bestLapTime": c.get("bestLapTime"), "countLapFlag": c.get("countLapFlag"),
+        "v": (c.get("carVelocity") or {}).get("velocity"), "pathLateral": c.get("pathLateral"), "trackEdge": c.get("trackEdge"),
+        "lastLapTime": c.get("lastLapTime"), "lastSectorTime1": c.get("lastSectorTime1"), "lastSectorTime2": c.get("lastSectorTime2"),
+        "bestLapTime": c.get("bestLapTime"), "countLapFlag": c.get("countLapFlag"),
         "pitting": bool(c.get("pitting")), "pitState": c.get("pitState"), "inGarageStall": bool(c.get("inGarageStall")),
         "underYellow": bool(c.get("underYellow")),
     }
@@ -91,6 +91,8 @@ def estimate_brake(t: np.ndarray, v: np.ndarray, d: np.ndarray) -> list[tuple[fl
 
 def build_grid(samples: list[dict], lap_time: float, ref: dict) -> dict | None:
     """The lap on the same distance grid as your best lap (`ref`: dist, x, y, lateral, edge ...), in the stored form, or None when it does not fit."""
+    if "lateral" not in ref:                                           # your lap has no track position: nothing to draw the rival's line from
+        return None
     s = sorted(samples, key=lambda q: q["timeIntoLap"])
     d = np.array([q["lapDistance"] for q in s], float)
     t = np.array([q["timeIntoLap"] for q in s], float)
@@ -129,7 +131,7 @@ def sector_lines(grid: dict, s1, s2_total) -> list | None:
 
 
 # ------------------------------------------------------------------ your best lap = the bar and the map under the rivals' line
-_ref_cache: dict = {}
+_ref_cache: dict = {}              # file -> (time of the file, the saved lap in it)
 
 
 def find_reference(track_name: str, car_class: str) -> dict | None:
@@ -138,11 +140,13 @@ def find_reference(track_name: str, car_class: str) -> dict | None:
     want = slug(track_name or "")
     for path in SAVED_DIR.glob("*/*/best.json") if SAVED_DIR.is_dir() else []:
         try:
-            key = (str(path), path.stat().st_mtime)
-            if key not in _ref_cache:
-                _ref_cache[key] = json.loads(path.read_text(encoding="utf-8"))
-            rec = _ref_cache[key]
-        except (OSError, ValueError):
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        if _ref_cache.get(path, (None,))[0] != mtime:
+            _ref_cache[path] = (mtime, jsonfile.read(path))
+        rec = _ref_cache[path][1]
+        if not rec:
             continue
         names = {slug(rec.get("layout") or ""), slug(rec.get("track") or "")}
         if want not in names or not same_class(rec.get("car_class", ""), car_class) or "x" not in rec.get("grid", {}):
@@ -180,10 +184,7 @@ def _pending_path(track: str, cls: str):
 def add_pending(track: str, cls: str, cid: str, samples: list, lap_time: float, s1, s2) -> None:
     """Keep the raw readings of a fast lap until your own best lap on this track exists (then `resolve_pending` turns them into rival laps)."""
     path = _pending_path(track, cls)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        data = {"track": track, "class": cls, "laps": []}
+    data = jsonfile.read(path) or {"track": track, "class": cls, "laps": []}
     data["laps"].append({"id": cid, "time": round(lap_time, 3), "s1": s1, "s2": s2, "at": time.time(),
                          "samples": [[q["lapDistance"], q["timeIntoLap"], q["v"], q["pathLateral"], q["trackEdge"]] for q in samples]})
     seen, laps = set(), []
@@ -192,25 +193,20 @@ def add_pending(track: str, cls: str, cid: str, samples: list, lap_time: float, 
             seen.add(lap["time"])
             laps.append(lap)
     data["laps"] = laps[:PENDING_KEEP]
-    PENDING_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
-    tmp.replace(path)
+    jsonfile.write(path, data)
 
 
 def resolve_pending() -> int:
     """Turn waiting laps into rival laps wherever you now have a best lap for that track and class. Returns how many rival laps were kept."""
     kept = 0
     for path in list(PENDING_DIR.glob("*.json")) if PENDING_DIR.is_dir() else []:
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        data = jsonfile.read(path)
+        if data is None:
             path.unlink(missing_ok=True)
             continue
-        old = time.time() - path.stat().st_mtime > PENDING_DAYS * 86400
         ref = find_reference(data.get("track", ""), data.get("class", ""))
         if ref is None:
-            if old:
+            if time.time() - path.stat().st_mtime > PENDING_DAYS * 86400:
                 path.unlink(missing_ok=True)
             continue
         recs = []
@@ -237,25 +233,25 @@ def _rival_id(info: dict, lap_time: float, grid: dict) -> str:
 def prune(info: dict, bar: float | None, add: list[dict] | None = None) -> list[dict]:
     """Keep the KEEP_TOP fastest rival laps that are faster than `bar` (your best), among the stored ones and `add`. Returns what is kept."""
     folder = saved_laps.friends_dir(info)
-    have = saved_laps.rival_records(info)
-    pool = {r["id"]: r for r in have}
-    for r in add or []:
-        pool[r["id"]] = r
+    have = {r["id"]: r for r in saved_laps.rival_records(info)}
+    pool = {**have, **{r["id"]: r for r in add or []}}
     keep = sorted((r for r in pool.values() if bar is None or r["lap_time"] < bar - 0.0005), key=lambda r: r["lap_time"])[:KEEP_TOP]
     keep_ids = {r["id"] for r in keep}
     for r in keep:
-        if r["id"] not in {h["id"] for h in have}:
-            saved_laps.write_record(folder / f"{r['id']}.json", r)
-    for h in have:
-        if h["id"] not in keep_ids:
-            try:
-                (folder / f"{h['id']}.json").unlink()
-            except OSError:
-                pass
+        if r["id"] not in have:
+            jsonfile.write(folder / f"{r['id']}.json", r)
+    for old in have.keys() - keep_ids:
+        try:
+            (folder / f"{old}.json").unlink()
+        except OSError:
+            pass
     return keep
 
 
 # ------------------------------------------------------------------ the recorder
+_NEEDED = ("lapDistance", "timeIntoLap", "v", "pathLateral", "trackEdge")            # a reading without one of these can't be used
+
+
 class Recorder:
     """Feed it the cars of `standings` again and again (`feed`); it keeps the fast laps of other drivers as described at the top."""
 
@@ -295,7 +291,7 @@ class Recorder:
                 self.saved += resolve_pending()
         made = []
         for c in cars:
-            if c["player"] or not same_class(c.get("carClass"), self.cls) or c.get("lapDistance") is None:
+            if c["player"] or not same_class(c.get("carClass"), self.cls) or any(c.get(k) is None for k in _NEEDED):
                 continue
             st = self.cars.get(c["id"])
             lap = c.get("lapsCompleted")
@@ -345,10 +341,7 @@ def status() -> dict:
     """What the recorder is doing now, for the dashboard: is the game being listened to, in which session, and what has been kept."""
     waiting = 0
     for p in PENDING_DIR.glob("*.json") if PENDING_DIR.is_dir() else []:
-        try:
-            waiting += len(json.loads(p.read_text(encoding="utf-8")).get("laps", []))
-        except (OSError, ValueError):
-            pass
+        waiting += len((jsonfile.read(p) or {}).get("laps", []))
     return {**STATE, "waiting": waiting}
 
 
@@ -363,8 +356,8 @@ def run_forever() -> None:
                 i = _get("sessionInfo")
                 session, info_t = (i.get("trackName"), i.get("session")), now
             rec.feed(cars, session, now)
-            STATE.update(connected=bool(cars), session=list(session) if session else None, cars=len(cars), have_best=rec.ref is not None, recorded=rec.saved)
-            STATE["class"] = rec.cls
+            STATE.update({"connected": bool(cars), "session": list(session) if session else None, "cars": len(cars), "class": rec.cls,
+                          "have_best": rec.ref is not None, "recorded": rec.saved})
             time.sleep(POLL_S)
         except Exception:
             STATE.update(connected=False, cars=0)

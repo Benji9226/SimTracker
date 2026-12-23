@@ -52,12 +52,11 @@ def _normalise(p: np.ndarray):
     return q / np.sqrt((q ** 2).sum(axis=1).mean())
 
 
-def match_to_map(lap: np.ndarray, outline: np.ndarray, n_out: int = 300, refine: bool = True) -> dict | None:
+def match_to_map(lap: np.ndarray, outline: np.ndarray, n_out: int = 300) -> dict | None:
     """Where each point of the lap is on the map.
 
     `lap` is lap_xy(...); `outline` the closed track line of the map (any number of points, any size).
-    Returns {"points": n_out map positions in the map's own coordinates, "rms": how well it fits (0 = perfect),
-    "direction": +1/-1, "mirrored": bool} or None."""
+    Returns {"points": n_out map positions in the map's own coordinates, "rms": how well it fits (0 = perfect)} or None."""
     if lap is None or len(outline) < 8:
         return None
     a_raw = _by_fraction(lap, K)
@@ -72,16 +71,14 @@ def match_to_map(lap: np.ndarray, outline: np.ndarray, n_out: int = 300, refine:
             r = u @ vt                                           # best rotation (a reflection is allowed)
             rms = float(np.sqrt(np.mean(np.sum((a @ r - bs) ** 2, axis=1))))
             if best is None or rms < best[0]:
-                best = (rms, direction, shift, np.linalg.det(r) < 0, r)
-    rms, direction, shift, mirrored, rot = best
-    matched = np.roll(b_raw if direction == 1 else b_raw[::-1], -shift, axis=0)     # map point for each lap step
-    if refine:
-        matched = _snap(a @ rot, b_raw, np.asarray(outline, float), direction, shift)
+                best = (rms, direction, shift, r)
+    rms, direction, shift, rot = best
+    matched = _snap(a @ rot, b_raw, np.asarray(outline, float), direction, shift)   # map point for each lap step
     wrap = np.vstack([matched, matched[:1]])                                        # the lap ends where it starts
     t = np.linspace(0, K, n_out)
     idx = np.arange(K + 1)
     pts = np.column_stack([np.interp(t, idx, wrap[:, 0]), np.interp(t, idx, wrap[:, 1])])
-    return {"points": pts, "rms": rms, "direction": direction, "mirrored": bool(mirrored)}
+    return {"points": pts, "rms": rms}
 
 
 def _snap(aligned: np.ndarray, b_raw: np.ndarray, outline: np.ndarray, direction: int, shift: int) -> np.ndarray:

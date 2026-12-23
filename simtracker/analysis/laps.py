@@ -7,9 +7,8 @@ import pandas as pd
 CHANNELS = ["speed", "throttle", "brake", "steer"]
 REF_LAT = 60.0         # the game's GPS positions are made-up coordinates around lat 60, lon 0; everything is shifted to metres from there
 M_PER_DEG = 110574.0   # metres per degree of latitude
+M_PER_DEG_LON = 111320.0          # metres per degree of longitude at the equator (less further north)
 GRID_STEP_M = 5.8      # one comparison point about every 5.8 m, on any track (1000 points on Monza)
-
-
 START_END_GAP_M = 60.0       # a lap whose first and last positions are further apart than this did not run from the line to the line
 
 
@@ -56,8 +55,6 @@ def lap_summary(df: pd.DataFrame) -> pd.DataFrame:
     out["pit"] = g["in_pits"].max().astype(bool) if "in_pits" in df.columns else False
     clean = out[~out["pit"]]
     pool = (clean if len(clean) else out)["length_m"]
-    # Partial laps (the lap you are still driving, or one cut short) must not drag the reference
-    # length down: take the median of the laps that are at least 90% as long as the longest one.
     ref_len = _typical_length(pool)
     out["length_ok"] = (out["length_m"] / ref_len).between(0.97, 1.03)
     # The distance of a real lap only ever grows with time. If it jumps back, the lap is made of rows of two different laps (two recordings
@@ -70,7 +67,7 @@ def lap_summary(df: pd.DataFrame) -> pd.DataFrame:
     # be compared and drawn in the wrong place. Such laps are not full laps.
     if "lat" in df.columns and df["lat"].notna().any():
         first, last = g[["lat", "lon"]].first(), g[["lat", "lon"]].last()
-        gap = np.hypot((last["lat"] - first["lat"]) * M_PER_DEG, (last["lon"] - first["lon"]) * 111320.0 * np.cos(np.radians(first["lat"])))
+        gap = np.hypot((last["lat"] - first["lat"]) * M_PER_DEG, (last["lon"] - first["lon"]) * M_PER_DEG_LON * np.cos(np.radians(first["lat"])))
         out["length_ok"] = out["length_ok"] & (gap.fillna(0) < START_END_GAP_M)
     out["complete"] = out["length_ok"] & ~out["pit"] & out["valid"]
     out["reason"] = np.where(out["pit"], "pit", np.where(~out["length_ok"], "unfinished", np.where(~out["valid"], "invalid", "")))
@@ -93,7 +90,7 @@ def lap_on_grid(df: pd.DataFrame, lap: int, length: float, n: int = 1000) -> pd.
         out[c] = np.interp(grid, dist, d[c].to_numpy()[keep])
     if "lat" in d.columns and d[["lat", "lon"]].notna().all().all():          # the line on the track, in metres (east, north)
         lat, lon = d["lat"].to_numpy()[keep], d["lon"].to_numpy()[keep]
-        out["x"] = np.interp(grid, dist, lon * 111320.0 * np.cos(np.radians(lat)))
+        out["x"] = np.interp(grid, dist, lon * M_PER_DEG_LON * np.cos(np.radians(lat)))
         out["y"] = np.interp(grid, dist, (lat - REF_LAT) * M_PER_DEG)
     for c in ("lateral", "edge"):              # metres right (+) / left (-) of the track's centre line, and where the edge is
         if c in d.columns and d[c].notna().all():
@@ -104,25 +101,15 @@ def lap_on_grid(df: pd.DataFrame, lap: int, length: float, n: int = 1000) -> pd.
     return pd.DataFrame(out)
 
 
-def compare_laps(df: pd.DataFrame, ref_lap: int, other_lap: int, n: int | None = None):
+def compare_laps(df: pd.DataFrame, ref_lap: int, other_lap: int):
     """Return (ref, other, delta) on a shared distance grid.
 
     delta > 0 means `other` is behind `ref` at that point on track.
     """
-    summary = lap_summary(df)
-    length = summary.loc[ref_lap, "length_m"]
-    n = n or grid_points(length)
+    length = lap_summary(df).loc[ref_lap, "length_m"]
+    n = grid_points(length)
     ref = lap_on_grid(df, ref_lap, length, n)
     other = lap_on_grid(df, other_lap, length, n)
-    delta = other["time"] - ref["time"]
-    return ref, other, delta
-
-
-def compare_to_grid(df: pd.DataFrame, other_lap: int, ref: pd.DataFrame):
-    """Like compare_laps, but the reference is a lap that is not in this session (a saved lap).
-
-    `ref` is that lap already on its distance grid (columns dist, time, speed, throttle, brake, steer)."""
-    other = lap_on_grid(df, other_lap, float(ref["dist"].iloc[-1]), len(ref))
     return ref, other, other["time"] - ref["time"]
 
 

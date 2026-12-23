@@ -18,21 +18,20 @@ Nothing personal is read: only the car, track, setup and the numbers above. The 
 from __future__ import annotations
 
 import hashlib
-import shutil
 
 import numpy as np
 
 from simtracker.setup import model as setup_model
+from simtracker.telemetry.filecache import FileCache
 from simtracker.telemetry.loader import open_db
 
 BIN_M = 100.0            # track positions are grouped in stretches of this many metres
-MOVING = 25.0            # m/s: below this the tyres are not working (pit lane, slow corners)
+MOVING = 90.0            # km/h: below this the tyres are not working (pit lane, slow corners)
 RECURS = 0.6             # a stretch counts as "most laps" when the effect shows in this share of the clean laps
 BRAKING = 5.0            # brake pedal in percent: above this the driver is braking
 MIN_LAPS = 3             # fewer clean laps than this say too little
 
 _META = ("TrackName", "TrackLayout", "CarName", "CarClass", "SessionType", "RecordingTime", "CarSetup")
-_cache: dict = {}
 
 
 def _arr(con, table: str, col: str = "value") -> np.ndarray:
@@ -66,9 +65,8 @@ def _clean_laps(starts: list[float], dist10: np.ndarray) -> list[tuple[float, fl
     return [l for l in laps if abs(l[2] / med_len - 1) < 0.03 and abs((l[1] - l[0]) / med_t - 1) < 0.08]
 
 
-def _compute(path) -> dict | None:
-    con, tmp = open_db(str(path))
-    try:
+def _measure(path) -> dict:
+    with open_db(path) as con:
         meta = dict(con.execute("SELECT key, value FROM metadata WHERE key IN (%s)" % ",".join("'%s'" % k for k in _META)).fetchall())
         events = con.execute('SELECT ts FROM "Lap" ORDER BY ts').fetchall()
         out = {"id": path.name, "recorded": meta.get("RecordingTime", ""), "track": meta.get("TrackName", ""), "layout": meta.get("TrackLayout", ""),
@@ -126,8 +124,8 @@ def _compute(path) -> dict | None:
 
         move = mask100 & (speed > MOVING)
         left, centre, right = (_cols(con, t)[:len(speed)][move] for t in ("TyresTempLeft", "TyresTempCentre", "TyresTempRight"))
-        inner = np.where(np.array([True, False, True, False]), right, left)             # left tyres: the right edge is the inner one
-        outer = np.where(np.array([True, False, True, False]), left, right)
+        left_tyre = np.array([True, False, True, False])
+        inner, outer = np.where(left_tyre, right, left), np.where(left_tyre, left, right)     # left tyres: the right edge is the inner one
         out["tyre_inner_minus_outer"] = [round(float(x), 1) for x in (inner - outer).mean(axis=0)]
         out["tyre_temp"] = [round(float(x), 1) for x in ((left + centre + right) / 3).mean(axis=0)]
         p10 = _cols(con, "TyresPressure")
@@ -139,26 +137,14 @@ def _compute(path) -> dict | None:
         out["brake_temp_mean"] = [round(float(x)) for x in bt.mean(axis=0)]
         out["brake_temp_peak"] = [round(float(x)) for x in np.percentile(bt, 99, axis=0)]
         return out
-    finally:
-        con.close()
-        if tmp:
-            shutil.rmtree(tmp, ignore_errors=True)
+
+
+_runs = FileCache(_measure)
 
 
 def run_metrics(path) -> dict | None:
-    """The measurements of one telemetry file (cached until the file changes). None when it can't be read."""
-    st = path.stat()
-    key = (path.name, st.st_mtime, st.st_size)
-    if key in _cache:
-        return _cache[key]
-    try:
-        out = _compute(path)
-    except Exception:
-        out = None
-    for k in [k for k in _cache if k[0] == path.name]:
-        del _cache[k]
-    _cache[key] = out
-    return out
+    """The measurements of one telemetry file. None when it can't be read."""
+    return _runs.get(path)
 
 
 # ---- settings ---------------------------------------------------------------------------------------------------------------
@@ -313,9 +299,11 @@ def findings(run: dict, turns: list[dict] | None) -> list[dict]:
 def compare(a: dict, b: dict) -> dict:
     """Run b against run a: the setting changes and what moved."""
     ch = changes(a.get("setup") or {}, b.get("setup") or {})
-    fr = lambda v: None if not v else round((v[0] + v[1]) / 2, 1)
-    rr = lambda v: None if not v else round((v[2] + v[3]) / 2, 1)
     rows = []
+
+    def axle(run, key, left):                                    # the mean of the two wheels of one axle (left = the index of its left wheel)
+        v = run.get(key)
+        return round((v[left] + v[left + 1]) / 2, 1) if v else None
 
     def row(label, va, vb, unit="", dec=2):
         if va is None or vb is None:
@@ -327,8 +315,8 @@ def compare(a: dict, b: dict) -> dict:
     row("TC active per lap", a.get("tc_s_per_lap"), b.get("tc_s_per_lap"), " s")
     row("ABS active while braking", a.get("abs_pct"), b.get("abs_pct"), " %", 1)
     for name, k in (("Tyre pressure", "pressure"), ("Tyre inner minus outer edge", "tyre_inner_minus_outer"), ("Brake temperature peak", "brake_temp_peak")):
-        for side, f in (("front", fr), ("rear", rr)):
-            row(f"{name}, {side}", f(a.get(k)), f(b.get(k)), {"pressure": " kPa"}.get(k, " °C"), 1)
+        for side, left in (("front", 0), ("rear", 2)):
+            row(f"{name}, {side}", axle(a, k, left), axle(b, k, left), " kPa" if k == "pressure" else " °C", 1)
     note = None
     if len(ch) > 4:
         note = (f"{len(ch)} settings changed between these runs. With that many changes at once you can't tell which one did what. "

@@ -1,4 +1,4 @@
-"""Turn an LMU telemetry .duckdb file into the tidy DataFrame that analyzer.py expects.
+"""Turn an LMU telemetry .duckdb file into one tidy table (a pandas DataFrame) that the analysis works on.
 
 How LMU files are laid out (seen in a real Monza session):
 
@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+from contextlib import contextmanager
 
 import duckdb
 import numpy as np
@@ -36,32 +37,33 @@ DIST_CHANNEL = "Total Dist"                    # keeps counting across laps, no 
 _SPEED_TO_KMH = {"m/s": 3.6, "km/h": 1.0, "mph": 1.609344}
 
 
-def open_db(path: str):
-    """Open read-only. If the game has the file locked, try working on a copy."""
+@contextmanager
+def open_db(path):
+    """Open a telemetry file read-only: `with open_db(path) as con: ...`. If the game has the file locked, try working on a copy."""
+    con = tmp = None
     try:
-        return duckdb.connect(path, read_only=True), None
-    except duckdb.IOException as first_error:
-        tmp = tempfile.mkdtemp(prefix="lmu_")
-        copy = os.path.join(tmp, "session.duckdb")
         try:
-            shutil.copy2(path, copy)
-        except OSError as copy_error:
-            shutil.rmtree(tmp, ignore_errors=True)
-            raise RuntimeError(
-                "The file is locked (probably by Le Mans Ultimate) and could not be copied. "
-                "Close the game and try again."
-            ) from first_error
-        return duckdb.connect(copy, read_only=True), tmp
-
-
-def load_lmu(path: str) -> pd.DataFrame:
-    con, tmp = open_db(path)
-    try:
-        return _load(con)
+            con = duckdb.connect(str(path), read_only=True)
+        except duckdb.IOException as locked:
+            tmp = tempfile.mkdtemp(prefix="lmu_")
+            copy = os.path.join(tmp, "session.duckdb")
+            try:
+                shutil.copy2(path, copy)
+            except OSError:
+                raise RuntimeError("The file is locked (probably by Le Mans Ultimate) and could not be copied. "
+                                   "Close the game and try again.") from locked
+            con = duckdb.connect(copy, read_only=True)
+        yield con
     finally:
-        con.close()
+        if con is not None:
+            con.close()
         if tmp:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+def load_lmu(path) -> pd.DataFrame:
+    with open_db(path) as con:
+        return _load(con)
 
 
 def _load(con) -> pd.DataFrame:
@@ -73,7 +75,7 @@ def _load(con) -> pd.DataFrame:
     def need(name: str) -> None:
         if name not in tables:
             raise KeyError(f"Table '{name}' not found in this file. "
-                           f"Run inspect_lmu.py to see which tables exist.")
+                           f"Run tools/inspect_lmu.py to see which tables exist.")
 
     def channel(name: str) -> np.ndarray:
         need(name)
@@ -122,7 +124,7 @@ def _load(con) -> pd.DataFrame:
         v = on_time_base(name)
         return v / 100.0 if np.nanmax(v) > 1.5 else v   # percent -> 0..1
 
-    df = pd.DataFrame({
+    return pd.DataFrame({
         "t": t,
         "lap": step_value("Lap").astype(int),
         "dist": on_time_base(DIST_CHANNEL),
@@ -139,25 +141,18 @@ def _load(con) -> pd.DataFrame:
         "lap_time_game": official_lap_times(),
         "game_times": 1.0 if "Lap Time" in tables else 0.0,        # 0: this file has no official lap times at all
     })
-    df.attrs["info"] = {
-        "duration_s": duration,
-        "speed_unit": speed_unit or "not listed (assumed m/s)",
-        "dist_monotonic": bool((np.diff(df["dist"]) > -1.0).all()),
-    }
-    return df
 
 
-def load_lmu_files(paths: list[str], links: list[bool] | None = None) -> pd.DataFrame:
+def load_lmu_files(paths: list, links: list[bool] | None = None) -> pd.DataFrame:
     """Load every run (file) of one game session and join them into one DataFrame.
 
-    The game keeps one session clock and one lap counter across files, so the rows just
-    follow each other. A lap that spans a run boundary (e.g. a pit stay) ends up as one lap."""
+    `links` (from sessions.groups) says for every file after the first whether it carries on from the file before it: same session clock and lap
+    counter, so the rows just follow each other and a lap that spans two files (e.g. a pit stay) ends up as one lap. A file that starts over (False,
+    for example after the game was restarted) has its lap numbers and its clock moved to after the earlier files, so laps of different runs never get
+    the same number."""
     frames = [load_lmu(p) for p in paths]
     if len(frames) == 1:
         return frames[0]
-    # links[i] says whether file i + 1 carries on from file i (same lap counter and clock). A file that starts over (links
-    # False, for example after the game was restarted) has its lap numbers and its clock moved to after the earlier files,
-    # so laps of different runs never get the same number.
     links = list(links) if links is not None else [True] * (len(frames) - 1)
     out = [frames[0]]
     t_end, lap_max = float(frames[0]["t"].iloc[-1]), int(frames[0]["lap"].max())

@@ -13,51 +13,35 @@ on from the one before (True) and which start over (False); the loader uses that
 from __future__ import annotations
 
 import re
-import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
+from simtracker.telemetry.filecache import FileCache
 from simtracker.telemetry.loader import open_db
 
 
-_cache: dict[tuple, dict | None] = {}
+def _read_facts(path: Path) -> dict:
+    with open_db(path) as con:
+        meta = dict(con.execute("SELECT key, value FROM metadata").fetchall())
+        laps = [r[0] for r in con.execute('SELECT value FROM "Lap" ORDER BY ts').fetchall()]
+        d0, d1 = con.execute('SELECT min(value), max(value) FROM "Total Dist"').fetchone()
+        t0 = con.execute('SELECT min(value) FROM "GPS Time"').fetchone()[0]
+    return {"who": (meta.get("TrackName"), meta.get("TrackLayout"), meta.get("CarName"), meta.get("SessionType")),
+            "recorded": meta.get("RecordingTime", path.name),
+            "first_lap": int(laps[0]) if laps else None, "last_lap": int(laps[-1]) if laps else None, "dist0": d0, "dist1": d1, "t0": t0}
+
+
+_facts = FileCache(_read_facts)
 
 
 def facts(path: Path) -> dict | None:
-    """Small fingerprint of one file (cached until the file changes). None if unreadable."""
-    st = path.stat()
-    key = (path.name, st.st_mtime, st.st_size)
-    if key in _cache:
-        return _cache[key]
-    out = None
-    try:
-        con, tmp = open_db(str(path))
-        try:
-            meta = dict(con.execute("SELECT key, value FROM metadata").fetchall())
-            laps = [r[0] for r in con.execute('SELECT value FROM "Lap" ORDER BY ts').fetchall()]
-            d0, d1 = con.execute('SELECT min(value), max(value) FROM "Total Dist"').fetchone()
-            t0, t1 = con.execute('SELECT min(value), max(value) FROM "GPS Time"').fetchone()
-            out = {
-                "who": (meta.get("TrackName"), meta.get("TrackLayout"), meta.get("CarName"), meta.get("SessionType")),
-                "recorded": meta.get("RecordingTime", path.name),
-                "first_lap": int(laps[0]) if laps else None, "last_lap": int(laps[-1]) if laps else None,
-                "dist0": d0, "dist1": d1, "t0": t0, "t1": t1,
-            }
-        finally:
-            con.close()
-            if tmp:
-                shutil.rmtree(tmp, ignore_errors=True)
-    except Exception:
-        out = None
-    for k in [k for k in _cache if k[0] == path.name]:
-        del _cache[k]
-    _cache[key] = out
-    return out
+    """Small fingerprint of one file: what was driven ("who"), when, and where its laps, distance and clock start and end. None if unreadable."""
+    return _facts.get(path)
 
 
 def _continues(a: dict, b: dict) -> bool:
     """Does file b carry on from file a?"""
-    if a["who"] != b["who"] or None in (a["last_lap"], b["first_lap"]):
+    if a["who"] != b["who"] or None in (a["last_lap"], b["first_lap"], a["dist1"], b["dist0"], a["t0"], b["t0"]):
         return False
     return (b["first_lap"] in (a["last_lap"], a["last_lap"] + 1)
             and abs(b["dist0"] - a["dist1"]) < 200
@@ -67,58 +51,55 @@ def _continues(a: dict, b: dict) -> bool:
 _RECORDED = re.compile(r"(\d{4})-(\d\d)-(\d\d)T(\d\d)_(\d\d)_(\d\d)Z")
 
 
-def _local_day(recorded: str | None, name: str):
-    """The day (in this computer's time zone) a run was recorded, or None."""
+def recorded_at(recorded: str | None, name: str) -> datetime | None:
+    """When a run was recorded, in this computer's time zone: from the file's own data, or else from its name. None when neither says."""
     m = _RECORDED.search(recorded or "") or _RECORDED.search(name)
-    if not m:
-        return None
-    return datetime(*map(int, m.groups()), tzinfo=timezone.utc).astimezone().date()
+    return datetime(*map(int, m.groups()), tzinfo=timezone.utc).astimezone() if m else None
 
 
-def groups(folder: Path) -> list[dict]:
-    """Sessions, newest first: {"id", "files" (oldest first), "links", "label", "mtime", "runs"}."""
+def _runs_that_continue(folder: Path) -> list[dict]:
+    """The files, oldest first, with every file that carries on from an earlier one put in one group with it."""
     items = []
     for p in folder.glob("*.duckdb"):
         try:
             items.append((p, facts(p), p.stat().st_mtime))
         except OSError:
             continue
-    items.sort(key=lambda x: (x[1]["recorded"] if x[1] else x[0].name))
+    items.sort(key=lambda x: x[1]["recorded"] if x[1] else x[0].name)
     out: list[dict] = []
     for p, f, mtime in items:
-        target = None
-        if f:
-            for g in reversed(out):                       # most recent group first
-                if g["facts"] and _continues(g["facts"], f):
-                    target = g
-                    break
-        if target is None:
+        before = next((g for g in reversed(out) if g["facts"] and _continues(g["facts"], f)), None) if f else None      # the most recent one first
+        if before:
+            before["files"].append(p.name)
+            before["links"].append(True)                  # carries on from the file before it
+            before["facts"] = f
+            before["mtime"] = max(before["mtime"], mtime)
+        else:
             out.append({"id": p.name, "files": [p.name], "links": [], "facts": f, "first": f, "mtime": mtime})
-        else:
-            target["files"].append(p.name)
-            target["links"].append(True)                  # carries on from the file before it
-            target["facts"] = f
-            target["mtime"] = max(target["mtime"], mtime)
+    return out
+
+
+def groups(folder: Path) -> list[dict]:
+    """Sessions, newest first: {"id" (its first file), "files" (oldest first), "links", "first" and "facts" (of its first
+    and its last file), "label", "mtime", "runs"}."""
     by_day: dict[tuple, dict] = {}                        # same day, track, layout, car and session type: one session
-    merged: list[dict] = []
-    for g in out:
-        first = g.get("first")
-        key = (_local_day(first["recorded"], g["id"]), first["who"]) if first else None
-        if key and key[0] is not None and key in by_day:
-            t = by_day[key]
-            t["files"] += g["files"]
-            t["links"] += [False] + g["links"]            # a new start: laps and clock begin again
-            t["facts"] = g["facts"]
-            t["mtime"] = max(t["mtime"], g["mtime"])
-        else:
-            merged.append(g)
-            if key and key[0] is not None:
-                by_day[key] = g
-    out = merged
+    out: list[dict] = []
+    for g in _runs_that_continue(folder):
+        started = recorded_at(g["first"]["recorded"], g["id"]) if g["first"] else None
+        key = (started.date(), g["facts"]["who"]) if started else None
+        if key in by_day:
+            day = by_day[key]
+            day["files"] += g["files"]
+            day["links"] += [False] + g["links"]          # a new start: laps and clock begin again
+            day["facts"] = g["facts"]
+            day["mtime"] = max(day["mtime"], g["mtime"])
+            continue
+        out.append(g)
+        if key:
+            by_day[key] = g
     for g in out:
         g["runs"] = len(g["files"])
-        base = g["id"].replace(".duckdb", "").replace("_", " ")
-        g["label"] = base + (f"  ({g['runs']} runs)" if g["runs"] > 1 else "")
+        g["label"] = g["id"].replace(".duckdb", "").replace("_", " ") + (f"  ({g['runs']} runs)" if g["runs"] > 1 else "")
     out.sort(key=lambda g: g["mtime"], reverse=True)
     return out
 

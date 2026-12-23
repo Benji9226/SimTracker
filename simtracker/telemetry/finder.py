@@ -6,12 +6,12 @@ If nothing is found the user is asked to pick the folder once (see ask_for_folde
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import string
 from pathlib import Path
 
+from simtracker import jsonfile
 from simtracker.paths import DATA_DIR
 
 CONFIG = DATA_DIR / "config.json"        # the folder found last time is remembered here
@@ -51,11 +51,9 @@ def _candidates():
     env = os.environ.get("LMU_TELEMETRY_DIR")
     if env:
         yield Path(env)
-    if CONFIG.exists():
-        try:
-            yield Path(json.loads(CONFIG.read_text())["telemetry_dir"])
-        except (OSError, ValueError, KeyError):
-            pass
+    known = _remembered()
+    if known:
+        yield Path(known)
     for r in _steam_roots():
         yield r / REL
     for d in string.ascii_uppercase:
@@ -64,10 +62,13 @@ def _candidates():
             yield Path(f"{d}:/") / sub / REL
 
 
+def _remembered() -> str | None:
+    return (jsonfile.read(CONFIG) or {}).get("telemetry_dir")
+
+
 def remember(folder: Path) -> None:
     try:
-        DATA_DIR.mkdir(parents=True, exist_ok=True)
-        CONFIG.write_text(json.dumps({"telemetry_dir": str(folder)}, indent=2))
+        jsonfile.write(CONFIG, {"telemetry_dir": str(folder)}, indent=2)
     except OSError:
         pass
 
@@ -75,11 +76,7 @@ def remember(folder: Path) -> None:
 def find_telemetry_dir() -> Path:
     for c in _candidates():
         if c.is_dir():
-            try:
-                saved = json.loads(CONFIG.read_text()).get("telemetry_dir") if CONFIG.exists() else None
-            except (OSError, ValueError):
-                saved = None
-            if saved != str(c):
+            if _remembered() != str(c):
                 remember(c)
             return c
     raise TelemetryNotFound("Could not find the Le Mans Ultimate Telemetry folder.")
@@ -110,7 +107,3 @@ def ask_for_folder() -> Path | None:
     folder = Path(chosen)
     remember(folder)
     return folder
-
-
-def sessions(folder: Path) -> list[Path]:
-    return sorted(folder.glob("*.duckdb"), key=lambda p: p.stat().st_mtime, reverse=True)

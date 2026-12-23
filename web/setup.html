@@ -74,17 +74,15 @@
 </main>
 <script src="/common.js"></script>
 <script>
-const lapT = s => { if (s == null) return "–"; const m = Math.floor(s / 60); return m + ":" + (s - m * 60).toFixed(3).padStart(6, "0"); };
 const when = id => { const m = /(\d{4})-(\d\d)-(\d\d)T(\d\d)_(\d\d)_(\d\d)Z/.exec(id); if (!m) return id; const d = new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6])); return d.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
 const stamp = r => when(r.recorded) + " · setup " + r.setup + " · " + r.n_laps + " laps";
-let hasContent = false, last = null, file = null;
+let hasContent = false, file = null;          // file: the session on screen
 
 async function loadSession(f, keep, a, b) {
   if (!keep && !App.pending) App.status("loading…");
   try {
-    file = f;
     const d = await api("/api/setup?file=" + encodeURIComponent(f) + (a ? "&a=" + encodeURIComponent(a) : "") + (b ? "&b=" + encodeURIComponent(b) : ""));
-    $("msg").style.display = "none"; $("content").style.display = "grid"; hasContent = true;
+    $("msg").style.display = "none"; $("content").style.display = "grid"; hasContent = true; file = f;
     render(d);
     return true;
   } catch (e) {
@@ -98,9 +96,7 @@ async function loadSession(f, keep, a, b) {
   } finally { App.status(""); }
 }
 
-const diffClass = (r) => Math.abs(r.diff) < 1e-9 ? "" : "";
 function render(d) {
-  last = d;
   const n = d.runs.length;
   $("intro").textContent = `This page looks at your ${n} run${n === 1 ? "" : "s"} with the ${d.car} at ${d.layout || d.track}. Each run is one time you left the garage, with the setup you drove it with.`;
   const shownRun = d.runs.find(r => r.id === d.shown);
@@ -124,7 +120,8 @@ function render(d) {
   $("selB").value = d.shown;
   renderCmp(d.compare);
 
-  const w = d.detail, f1 = v => v == null ? "–" : v.toFixed(1), row = (label, a, unit) => `<tr><td>${label}</td>${(a || [null, null, null, null]).map(v => `<td class="num">${v == null ? "–" : v}${v == null ? "" : unit}</td>`).join("")}</tr>`;
+  const w = d.detail;
+  const row = (label, a, unit) => `<tr><td>${label}</td>${(a || [null, null, null, null]).map(v => `<td class="num">${v == null ? "–" : v + unit}</td>`).join("")}</tr>`;
   $("wheels").querySelector("tbody").innerHTML =
     row("Average tyre temperature", w.tyre_temp, " °C") + row("Inner edge hotter than outer by", w.tyre_inner_minus_outer, " °C") +
     row("Tyre pressure", w.pressure, " kPa") + row("Brake disc temperature, average", w.brake_temp_mean, " °C") + row("Brake disc temperature, peak", w.brake_temp_peak, " °C");

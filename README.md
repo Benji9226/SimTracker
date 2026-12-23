@@ -44,12 +44,13 @@ Everyone running an older version then sees the button within a few hours of the
     pip install pyinstaller
     python tools/build_exe.py          # writes dist/SimTracker.exe (about 60 MB)
 
-Two pages:
+Three pages:
 
 | Page | What it is for |
 |------|----------------|
 | **Compare laps** | Click one of your laps and see how it differs from your best lap: time gap, speed, gear, throttle, brake and steering, plus how much time you gained or lost in each turn. |
 | **What to practise** | Looks at your fastest clean laps together (the quickest 50%, at least 3, and never one slower than 120% of your best, so a spin or a slow lap can't spoil the numbers): your *ideal lap* (best time through every turn added up) and the three turns where you lose the most time by being inconsistent. Your saved laps from other days count as extra tries at every turn (there's a tick box to leave them out). |
+| **Setup** | Your runs with this car on this track side by side: which setup each one had, what the tyres, brakes, TC and ABS did, and a few careful suggestions of what to try. |
 
 A *clean lap* is a full lap without a pit visit **that the game counted**. The game gives no lap time to a lap with
 a track-limits penalty, so such a lap is marked *invalid*: it is never your best lap, never saved as your personal
@@ -92,6 +93,17 @@ zone), circuit, session type, car, and how many runs it has, for example
 folder with its size. Tick the ones you don't need (there are shortcuts for "older than 7 days" and "all but the
 newest") and delete them. Your personal best is checked and kept first, and laps you saved are never touched.
 A session the game still has open can't be deleted and is reported.
+
+### Overlays
+
+Three small windows that sit on top of the game (it must run borderless or windowed). Switch them on and off with the *Overlays* buttons at the
+top of every page; drag them where you want them and they remember the place.
+
+- **Pedals**: throttle, brake, speed and gear, with a mark when TC or ABS is working.
+- **Delta bar**: how far ahead or behind **your best lap of this session** you are. It says *NO LAP YET* until you have finished one lap.
+- **Sectors**: your three sector times and the gaps to a **reference lap**: the one you pick with a *Ref* circle on Compare laps, otherwise your best lap here.
+
+They only read the numbers the game shares with other programs; nothing is ever written to the game.
 
 ### Saved laps
 
@@ -227,29 +239,48 @@ There is also a plain text version for the terminal:
     ├─ dist/SimTracker.exe   the double-click program (made by tools/build_exe.py)
     │
     ├─ simtracker/           the Python code
-    │  ├─ paths.py             where the folders below are
     │  ├─ server.py            the small local web server behind the dashboard
+    │  ├─ api.py               the answers for the pages: sessions, laps, turns, track, setup, saved laps
+    │  ├─ sessiondata.py       opens a session (all its runs) and keeps it ready for the pages
+    │  ├─ housekeeping.py      the daily clean-up and deleting sessions by hand
+    │  ├─ overlaycontrol.py    starts and stops the overlays and picks their reference lap
+    │  ├─ overlay.py           draws the overlay windows
+    │  ├─ lapclock.py          follows the lap you are driving: delta and sector times
+    │  ├─ live.py              reads the game's shared memory (read only)
+    │  ├─ rivals.py            keeps the fastest laps of other drivers online
+    │  ├─ updater.py           the update button (version.py: the version, whatsnew.py: the release notes)
     │  ├─ cli.py               the text report (tracker.py)
+    │  ├─ catalog.py           official lengths and turn counts, and which drawing belongs to a track
+    │  ├─ paths.py             where the folders are
+    │  ├─ settings.py          reads and saves data/settings.json
+    │  ├─ jsonfile.py          reads and writes small files safely
     │  ├─ storage/             what SimTracker remembers between sessions
     │  │  ├─ profiles.py         track profiles: where the turns are, and their names
-    │  │  └─ saved_laps.py       personal best (automatic) and laps you save yourself
+    │  │  ├─ surface.py          the track's edges, learned from every lap
+    │  │  └─ saved_laps.py       personal best (automatic), laps you save, friends' and rivals' laps
     │  ├─ telemetry/           getting data out of the game
-    │  │  ├─ finder.py           finds the Telemetry folder (Steam libraries), lists files
-    │  │  ├─ loader.py           reads a .duckdb file into one table
-    │  │  ├─ sessions.py         joins the files of one game session (the game starts a new file each run)
+    │  │  ├─ finder.py           finds the Telemetry folder (Steam libraries)
+    │  │  ├─ loader.py           reads .duckdb files into one table
+    │  │  ├─ sessions.py         joins the files of one day's session (the game starts a new file each run)
+    │  │  ├─ filecache.py        remembers what was read from a file until the file changes
     │  │  ├─ cleanup.py          deletes old session files to save disk space
     │  │  └─ info.py             car, class and track of a session
-    │  └─ analysis/            the maths
-    │     ├─ laps.py             lap times, clean laps, comparing two laps
-    │     ├─ corners.py          finds the turns on a lap and measures each one
-    │     ├─ reconcile.py        splits a turn that is probably two, when the official count says one is missing
-    │     ├─ consistency.py      ideal lap and per-turn consistency
-    │     └─ report.py           text report and picture
-    │  └─ setup/               reads the setup out of a telemetry file (saved with your best laps)
+    │  ├─ analysis/            the maths
+    │  │  ├─ laps.py             lap times, clean laps, comparing two laps
+    │  │  ├─ corners.py          finds the turns on a lap and measures each one
+    │  │  ├─ reconcile.py        splits a turn that is probably two, when the official count says one is missing
+    │  │  ├─ consistency.py      ideal lap and per-turn consistency
+    │  │  ├─ layout.py           fits a lap onto the track drawing (the dot on the map)
+    │  │  ├─ edges.py            the track surface
+    │  │  ├─ setup_report.py     the Setup page's measurements
+    │  │  └─ report.py           text report and picture
+    │  └─ setup/               reads the setup out of a telemetry file
     │
     ├─ web/                  what you see in the browser
     │  ├─ laps.html            Compare laps page
+    │  ├─ trackview.js         its big track view, with the playback
     │  ├─ turns.html           What to practise page
+    │  ├─ setup.html           Setup page
     │  ├─ common.js / .css     shared header and styling
     │  └─ plotly.min.js        charts (bundled, so it works offline)
     │

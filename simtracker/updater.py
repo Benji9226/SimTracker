@@ -125,26 +125,28 @@ def _download(url: str, dest: Path, expected_sha: str | None) -> None:
 def _swap_and_restart(new_exe: Path, old_exe: Path, pid: int) -> None:
     """Start a helper that waits until this program has closed, replaces the exe and starts it again."""
     script = Path(tempfile.gettempdir()) / "simtracker_update.bat"
+    new, old = (str(p).replace("%", "%%") for p in (new_exe, old_exe))         # (a % means something in a .bat file)
     script.write_text("\r\n".join([
         "@echo off",
+        "chcp 65001 >nul",                                                      # the folder's name may have letters like å or é
         "echo Updating SimTracker, one moment...",
         "set /a tries=0",
         ":swap",
         "set /a tries+=1",
-        f'move /y "{new_exe}" "{old_exe}" >nul 2>&1',
+        f'move /y "{new}" "{old}" >nul 2>&1',
         "if not errorlevel 1 goto done",
         "if %tries% GEQ 60 goto failed",
         "ping -n 2 127.0.0.1 >nul",
         "goto swap",
         ":done",
-        f'start "" "{old_exe}" --after-update',
+        f'start "" "{old}" --after-update',
         "goto end",
         ":failed",
-        f'echo SimTracker could not be updated. Please download the new SimTracker.exe by hand and put it over the old one.',
+        "echo SimTracker could not be updated. Please download the new SimTracker.exe by hand and put it over the old one.",
         "pause",
         ":end",
         '(goto) 2>nul & del "%~f0"',
-    ]) + "\r\n", encoding="ascii")
+    ]) + "\r\n", encoding="utf-8", newline="")
     flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)          # a small window that says what is going on (and why, if it fails)
     # The new exe must start as a brand-new program. A PyInstaller exe leaves markers in its environment that tell a program
     # started from it "you are the same instance, use my unpacked files"; those files are gone once this program has exited,

@@ -13,10 +13,9 @@ session (the last lap used), keeping only the newest 400 sessions.
 """
 from __future__ import annotations
 
-import json
-import os
 import threading
 
+from simtracker import jsonfile
 from simtracker.analysis.edges import Accumulator, eligible_laps, observe_lap, solve
 from simtracker.analysis.laps import grid_points, lap_on_grid
 from simtracker.paths import SURFACE_DIR
@@ -34,17 +33,12 @@ def _path(info: dict):
 
 def _load(info: dict):
     """(accumulator, {session id: last lap used}) or (None, {})."""
+    d = jsonfile.read(_path(info))
+    if not d or d.get("v") != FORMAT:
+        return None, {}
     try:
-        d = json.loads(_path(info).read_text(encoding="utf-8"))
-        if d.get("v") != FORMAT:
-            return None, {}
-        sessions = {str(k): int(v) for k, v in d.get("sessions", {}).items()}
-        for key in d.get("seen", []):                           # files from the first version listed every lap as "session:lap"
-            sid, _, lap = str(key).rpartition(":")
-            if sid and lap.lstrip("-").isdigit():
-                sessions[sid] = max(sessions.get(sid, -1), int(lap))
-        return Accumulator.from_json(d), sessions
-    except (OSError, ValueError, KeyError):
+        return Accumulator.from_json(d), {str(k): int(v) for k, v in d.get("sessions", {}).items()}
+    except (ValueError, KeyError, TypeError):
         return None, {}
 
 
@@ -52,17 +46,13 @@ def _save(info: dict, acc: Accumulator, sessions: dict) -> None:
     while len(sessions) > MAX_SESSIONS:                         # forget the oldest sessions (insertion order)
         sessions.pop(next(iter(sessions)))
     path = _path(info)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.is_file():
+    old = jsonfile.read(path)
+    if old and old.get("v") != FORMAT:
         try:
-            old_version = json.loads(path.read_text(encoding="utf-8")).get("v")
-            if old_version != FORMAT:
-                os.replace(path, path.with_suffix(f".v{old_version or 1}.old"))         # keep the earlier file once, in case it is wanted
-        except (OSError, ValueError):
+            path.replace(path.with_suffix(f".v{old.get('v') or 1}.old"))         # keep the earlier file once, in case it is wanted
+        except OSError:
             pass
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({**acc.to_json(), "sessions": sessions, "v": FORMAT}, separators=(",", ":")), encoding="utf-8")
-    os.replace(tmp, path)
+    jsonfile.write(path, {**acc.to_json(), "sessions": sessions, "v": FORMAT})
 
 
 def update(info: dict, session_id: str, df, summary) -> int:

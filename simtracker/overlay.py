@@ -1,13 +1,12 @@
 """The overlays: small windows that stay on top of the game. Three of them, each its own window that you switch on and off:
   * pedals: throttle and brake for the last few seconds (with dots where ABS / TC work) and your speed in km/h
-  * delta bar: how far ahead or behind a reference lap you are, as a bar and a number
-  * sectors: the three sector times and gaps, plus last lap, best lap and the reference lap
+  * delta bar: how far ahead or behind your best lap of this session you are, as a bar and a number
+  * sectors: the three sector times and gaps to a reference lap, plus last lap, best lap and the reference lap
 
-
-It is a separate window, nothing is put inside the game: it reads the live numbers from the game's own shared memory (see live.py) and
+Each is a separate window, nothing is put inside the game: it reads the live numbers from the game's own shared memory (see live.py) and
 draws them. It only shows over the game when Le Mans Ultimate runs in borderless or windowed mode (not exclusive fullscreen, not VR).
 
-The graph runs a tenth of a second behind the game. That small delay is used to draw it smoothly: the line is resampled evenly between the
+The pedals graph runs a tenth of a second behind the game. That small delay is used to draw it smoothly: the line is resampled evenly between the
 readings and lightly smoothed, so it moves without stepping.
 
 Drag it with the left mouse button to move it (the position is remembered); right-click for the menu. It never takes the keyboard focus
@@ -25,7 +24,7 @@ import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageTk
 
 from simtracker import settings
-from simtracker.lapclock import LapTracker, RefClient, Reference
+from simtracker.lapclock import LapTracker, RefClient, Reference, SessionBestTracker
 from simtracker.live import Live
 
 W, H = 470, 113
@@ -40,6 +39,8 @@ STALE_S = 1.0                    # no new game time for this long: the game is p
 DOT_RATE = (2.0, 12.0)           # dots per second on the line while ABS / TC is working: the lightest and the hardest hit
 TC_CUT_FULL = 0.6                # TC taking this much of the throttle away counts as a hard hit
 ABS_PULSES_FULL = 12.0           # ABS switching on this many times a second counts as a hard hit
+PANEL, PANEL_LINE = (8, 22, 34), (14, 60, 82)          # the boxes inside the delta bar and sectors overlays, and their thin outline
+BRIGHT, BORDER = (235, 252, 255), (10, 70, 92)
 DOT_COLOR = {"abs": (255, 255, 255), "tc": (255, 236, 0)}      # white dots on the orange brake line, yellow dots on the cyan throttle line: both stand out from their line
 
 _KERNEL = np.array([1, 4, 6, 4, 1], dtype=float) / 16.0
@@ -68,6 +69,16 @@ def _alive(pid: int) -> bool:
     finally:
         k.CloseHandle(ctypes.c_void_p(handle))
 
+
+def _frame(d, w: int, h: int, bracket: int = 14) -> None:
+    """The thin border and bright corner brackets all overlays have (w, h in window pixels; d draws at S times that)."""
+    W2, H2 = w * S, h * S
+    d.rectangle([0, 0, W2 - 1, H2 - 1], outline=BORDER, width=S)
+    b = bracket * S
+    for (cx, cy, sx, sy) in ((0, 0, 1, 1), (W2 - 1, 0, -1, 1), (0, H2 - 1, 1, -1), (W2 - 1, H2 - 1, -1, -1)):
+        d.line([(cx, cy + sy * b), (cx, cy), (cx + sx * b, cy)], fill=CYAN, width=2 * S)
+    if w > 330:
+        d.line([(30 * S, 0), (W2 - 30 * S, 0)], fill=(0, 140, 170, 255), width=S)
 
 
 class BaseOverlay:
@@ -152,7 +163,6 @@ class BaseOverlay:
         if self.live:
             self.live.close()
         self.root.destroy()
-
 
 
 class PedalsOverlay(BaseOverlay):
@@ -259,7 +269,7 @@ class PedalsOverlay(BaseOverlay):
             latest, connected, n_samples = self.latest, self.connected, len(self.samples)
             dots = {k: np.array(v, dtype=float) for k, v in self.dots.items()}
         live = latest is not None and n_samples > 3
-        times, glow = None, None
+        glow = None
         if live:
             times, thr, brk, head = self._curves(now)
         for frac in (0.0, 0.5, 1.0):
@@ -313,30 +323,22 @@ class PedalsOverlay(BaseOverlay):
         d.text(((PAD + 96) * S, 15.5 * S), "BRAKE", fill=TEXT, font=self.f_small, anchor="lm")
         if latest:
             speed, gear = latest["speed"], latest["gear"]
-            d.text(((W - PAD - 38) * S, 22 * S), f"{speed:.0f}", fill=(235, 252, 255), font=self.f_big, anchor="rm")
+            d.text(((W - PAD - 38) * S, 22 * S), f"{speed:.0f}", fill=BRIGHT, font=self.f_big, anchor="rm")
             d.text(((W - PAD - 34) * S, 26 * S), "KM/H", fill=CYAN, font=self.f_small, anchor="lm")
             g = "R" if gear < 0 else "N" if gear == 0 else str(gear)
             bx = (W - PAD - 160) * S
             d.polygon([(bx + 6 * S, 8 * S), (bx + 30 * S, 8 * S), (bx + 30 * S, 28 * S), (bx, 28 * S), (bx, 14 * S)], outline=CYAN, width=S)
-            d.text((bx + 16 * S, 18.5 * S), g, fill=(235, 252, 255), font=self.f_mid, anchor="mm")
+            d.text((bx + 16 * S, 18.5 * S), g, fill=BRIGHT, font=self.f_mid, anchor="mm")
 
-        # frame: thin border and bright corner brackets
-        d.rectangle([0, 0, W * S - 1, H * S - 1], outline=(10, 70, 92, 255), width=S)
-        b = 14 * S
-        for (cx, cy, sx, sy) in ((0, 0, 1, 1), (W * S - 1, 0, -1, 1), (0, H * S - 1, 1, -1), (W * S - 1, H * S - 1, -1, -1)):
-            d.line([(cx, cy + sy * b), (cx, cy), (cx + sx * b, cy)], fill=CYAN, width=2 * S)
-        d.line([(30 * S, 0), (W * S - 30 * S, 0)], fill=(0, 140, 170, 255), width=S)
-
+        _frame(d, W, H)
         out = img.convert("RGB").reduce(S)
         if glow is not None:
             out = ImageChops.add(out, glow)
         self._show(out)
 
 
-
-
 # ======================================================================================================================================
-# The lap overlays: delta bar and sectors. Both follow the lap with a LapTracker (lapclock.py) and ask the dashboard which lap to compare with.
+# The lap overlays: delta bar and sectors. Both follow the lap with a tracker from lapclock.py.
 # ======================================================================================================================================
 
 def _fmt_lap(sec) -> str:
@@ -346,14 +348,8 @@ def _fmt_lap(sec) -> str:
     return f"{m}:{sec - 60 * m:06.3f}"
 
 
-def _fmt_sector(sec) -> str:
-    if sec is None or sec <= 0:
-        return "–"
-    return f"{sec:.3f}" if sec < 60 else _fmt_lap(sec)
-
-
-def _fmt_gap(v, places: int = 3) -> str:
-    return "–" if v is None else f"{v:+.{places}f}"
+def _fmt_gap(v) -> str:
+    return "–" if v is None else f"{v:+.3f}"
 
 
 def _gap_color(v):
@@ -362,42 +358,27 @@ def _gap_color(v):
     return TEXT if abs(v) < 0.0005 else CYAN if v < 0 else ORANGE          # ahead (negative) cyan, behind (positive) orange
 
 
-BG_ROW = (8, 22, 34)
-
-
-def _frame(d, w: int, h: int, bracket: int = 14) -> None:
-    """The thin border and bright corner brackets all overlays have (w, h in window pixels; d draws at S times that)."""
-    W2, H2 = w * S, h * S
-    d.rectangle([0, 0, W2 - 1, H2 - 1], outline=(10, 70, 92, 255), width=S)
-    b = bracket * S
-    for (cx, cy, sx, sy) in ((0, 0, 1, 1), (W2 - 1, 0, -1, 1), (0, H2 - 1, 1, -1), (W2 - 1, H2 - 1, -1, -1)):
-        d.line([(cx, cy + sy * b), (cx, cy), (cx + sx * b, cy)], fill=CYAN, width=2 * S)
-    if w > 330:
-        d.line([(30 * S, 0), (W2 - 30 * S, 0)], fill=(0, 140, 170, 255), width=S)
-
-
 def _port() -> int:
     return int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else 8765
 
 
 class LapOverlay(BaseOverlay):
-    """Shared by the delta bar and the sectors: the reading loop, the tracker, and fetching the reference lap."""
+    """Shared by the delta bar and the sectors: the reading loop and the tracker that follows the lap."""
 
-    def __init__(self, size, pos_key, default_pos, read=None, seconds: float | None = None, client=None):
+    def __init__(self, size, pos_key, default_pos, read=None, seconds: float | None = None):
         super().__init__(size, pos_key, default_pos, read, "read_lap", seconds)
         self.lock = threading.Lock()
-        self.client = client or RefClient(_port())
-        self.tracker = LapTracker(on_lines=self._lines_changed)
+        self.tracker = self._make_tracker()
         self.latest: dict | None = None
         self.connected = False
         self.last_new = 0.0
-        self.ref_key, self.ref_try, self.ref_note, self.ref_token = None, 0.0, "", ""
-        self.ref_label = None
-        self.f_big, self.f_num, self.f_mid, self.f_small = _font(26), _font(17), _font(12), _font(10.5)
+        self.f_mid, self.f_small = _font(12), _font(10.5)
         threading.Thread(target=self._sample_loop, daemon=True).start()
-        threading.Thread(target=self._ref_loop, daemon=True).start()
         self._tick()
         self._keep_on_top()
+
+    def _make_tracker(self) -> LapTracker:
+        raise NotImplementedError
 
     def _sample_loop(self) -> None:
         while self.running:
@@ -413,35 +394,6 @@ class LapOverlay(BaseOverlay):
                 pass
             time.sleep(0.004)
 
-    def _ref_loop(self) -> None:
-        while self.running:
-            try:
-                with self.lock:
-                    d = self.tracker.d_info
-                if d and d["track"]:
-                    key = (d["track"], d["car_class"], round(d["track_len"]))
-                    if key != self.ref_key or time.time() - self.ref_try > 2:          # (also asks every couple of seconds: you may pick another lap in the dashboard)
-                        self.ref_try = time.time()
-                        resp = self.client.fetch(d, self.ref_token if key == self.ref_key else "")
-                        if resp is not None and resp.get("same"):
-                            pass
-                        elif resp is not None:
-                            with self.lock:
-                                self.ref_key = key
-                                self.ref_token = resp.get("token", "")
-                                ref = resp.get("ref")
-                                self.ref_note = resp.get("note", "")
-                                self.tracker.set_reference(Reference(ref) if ref else None, resp.get("lines"))
-                                self.ref_label = ref.get("label") if ref else None
-            except Exception:
-                pass
-            time.sleep(1.0)
-
-    def _lines_changed(self, lines) -> None:
-        d = self.tracker.d_info
-        if d:
-            threading.Thread(target=self.client.post_lines, args=(d, lines), daemon=True).start()
-
     def _tick(self) -> None:
         now = time.time()
         if self.deadline and now > self.deadline:
@@ -449,41 +401,33 @@ class LapOverlay(BaseOverlay):
         self._draw()
         self.root.after(14, self._tick)
 
-    def _state_text(self, tr) -> str | None:
-        """Why there is nothing to show yet, or None when there is."""
-        if not self.connected:
-            return "WAITING FOR LE MANS ULTIMATE"
-        if self.latest is None:
-            return "NOT DRIVING"
-        if tr.ref is None:
-            return "NO REFERENCE LAP  " + (self.ref_note or "pick one in SimTracker")
-        return None
-
 
 class DeltaBarOverlay(LapOverlay):
-    """A thin strip: the gap as a small number over the centre line, and a bar that grows left when you are behind and right when you are ahead."""
+    """A thin strip: the gap to your best lap of this session as a small number over the centre line, and a bar that grows left when you are behind
+    and right when you are ahead."""
     WIDTH, HEIGHT = 240, 30
     RANGE_S = 1.0                      # the bar is full at this many seconds ahead or behind
 
-    def __init__(self, read=None, seconds=None, client=None):
-        super().__init__((self.WIDTH, self.HEIGHT), "overlay_delta", (-1, -1), read, seconds, client)
+    def __init__(self, read=None, seconds=None):
+        super().__init__((self.WIDTH, self.HEIGHT), "overlay_delta", (-1, -1), read, seconds)
+
+    def _make_tracker(self) -> LapTracker:
+        return SessionBestTracker()
 
     def _draw(self) -> None:
         w, h = self.size
         img = Image.new("RGBA", (w * S, h * S), BG + (255,))
         d = ImageDraw.Draw(img)
         with self.lock:
-            tr = self.tracker
-            text = self._state_text(tr)
-            delta = tr.delta
+            connected, driving, delta = self.connected, self.latest is not None, self.tracker.delta
         bx0, bx1, by0, by1 = 9 * S, (w - 9) * S, 16 * S, 25 * S
         mid = (bx0 + bx1) // 2
-        d.rectangle([bx0, by0, bx1, by1], fill=(8, 22, 34, 255), outline=(14, 60, 82, 255), width=S)
+        d.rectangle([bx0, by0, bx1, by1], fill=PANEL, outline=PANEL_LINE, width=S)
         for sec in (-0.5, 0.5):
             x = mid + sec / self.RANGE_S * (bx1 - mid)
             d.line([(x, by1 - 3 * S), (x, by1)], fill=(24, 90, 116, 255), width=S)
         glow = None
-        if text is None and delta is not None:
+        if connected and driving and delta is not None:
             clamped = max(-self.RANGE_S, min(self.RANGE_S, delta))
             x = mid - clamped / self.RANGE_S * (bx1 - mid)
             color = _gap_color(delta)
@@ -492,11 +436,12 @@ class DeltaBarOverlay(LapOverlay):
             ImageDraw.Draw(glow).rectangle([lo / S, by0 / S, hi / S, by1 / S], fill=color)
             glow = glow.filter(ImageFilter.GaussianBlur(3)).point(lambda v: int(v * 0.8))
             d.rectangle([lo, by0 + S, hi, by1 - S], fill=color)
-            d.line([(x, by0 - 1 * S), (x, by1 + 1 * S)], fill=(235, 252, 255, 255), width=2 * S)
+            d.line([(x, by0 - S), (x, by1 + S)], fill=BRIGHT, width=2 * S)
             d.text((mid, 8 * S), _fmt_gap(delta), fill=color, font=self.f_small, anchor="mm")       # the number sits over the centre line
         else:
-            d.text((mid, 8 * S), "NO REF" if self.connected and self.latest is not None else "WAITING" if not self.connected else "PAUSED", fill=DIM, font=self.f_small, anchor="mm")
-        d.line([(mid, by0 - 2 * S), (mid, by1 + 2 * S)], fill=(0, 229, 255, 255), width=S)
+            text = "WAITING" if not connected else "PAUSED" if not driving else "NO LAP YET"
+            d.text((mid, 8 * S), text, fill=DIM, font=self.f_small, anchor="mm")
+        d.line([(mid, by0 - 2 * S), (mid, by1 + 2 * S)], fill=CYAN, width=S)
         _frame(d, w, h, 6)
         out = img.convert("RGB").reduce(S)
         if glow is not None:
@@ -511,7 +456,39 @@ class SectorsOverlay(LapOverlay):
     ROW_H = 26
 
     def __init__(self, read=None, seconds=None, client=None):
-        super().__init__((self.WIDTH, self.HEIGHT), "overlay_sectors", (24, -1), read, seconds, client)
+        self.client = client or RefClient(_port())
+        self.ref_key, self.ref_token, self.ref_label = None, "", None
+        super().__init__((self.WIDTH, self.HEIGHT), "overlay_sectors", (24, -1), read, seconds)
+        threading.Thread(target=self._ref_loop, daemon=True).start()
+
+    def _make_tracker(self) -> LapTracker:
+        return LapTracker(on_lines=self._lines_changed)
+
+    def _ref_loop(self) -> None:
+        """Ask the dashboard which lap to compare with, again and again: you may pick another lap there."""
+        while self.running:
+            try:
+                with self.lock:
+                    d = self.tracker.d_info
+                if d and d["track"]:
+                    self._ask_reference(d)
+            except Exception:
+                pass
+            time.sleep(2.0 if self.ref_key else 1.0)
+
+    def _ask_reference(self, d: dict) -> None:
+        key = (d["track"], d["car_class"], round(d["track_len"]))
+        answer = self.client.fetch(d, self.ref_token if key == self.ref_key else "")
+        if answer is None or answer.get("same"):
+            return
+        ref = answer.get("ref")
+        with self.lock:
+            self.ref_key, self.ref_token = key, answer.get("token", "")
+            self.ref_label = ref["label"] if ref else None
+            self.tracker.set_reference(Reference(ref) if ref else None, answer.get("lines"))
+
+    def _lines_changed(self, lines) -> None:
+        threading.Thread(target=self.client.post_lines, args=(self.tracker.d_info, lines), daemon=True).start()
 
     def _draw(self) -> None:
         w, h = self.size
@@ -519,7 +496,7 @@ class SectorsOverlay(LapOverlay):
         d = ImageDraw.Draw(img)
         with self.lock:
             tr = self.tracker
-            waiting = self._state_text(tr) if self.latest is None or not self.connected else None
+            waiting = "WAITING FOR LE MANS ULTIMATE" if not self.connected else "NOT DRIVING" if self.latest is None else None
             shown, running, sector, progress = [dict(s) for s in tr.shown], tr.running_sector_delta(), tr.sector, tr.sector_progress()
             last, best, ref, label = dict(tr.last), tr.best_time, tr.ref, self.ref_label
         d.text((12 * S, 14 * S), "DELTA", fill=CYAN, font=self.f_mid, anchor="lm")
@@ -536,12 +513,11 @@ class SectorsOverlay(LapOverlay):
             s = shown[i]
             gap_v = (running if running is not None else s["delta"]) if active else s["delta"]
             color = _gap_color(gap_v)
-            d.rectangle([x0, y0, x1, y1], fill=(8, 22, 34, 255), outline=CYAN + (255,) if active else (14, 52, 72, 255), width=S)
+            d.rectangle([x0, y0, x1, y1], fill=PANEL, outline=CYAN if active else GRID, width=S)
             tag_w = 40 * S                                              # the tag: a glow of the gap's colour fading to the right
-            for k in range(tag_w):
-                alpha = int(90 * (1 - k / tag_w)) if gap_v is not None else 0
-                d.line([(x0 + S + k, y0 + S), (x0 + S + k, y1 - S)], fill=(color[0], color[1], color[2], 255) if alpha == 0 else
-                       tuple(int(BG_ROW[c] + (color[c] - BG_ROW[c]) * alpha / 255) for c in range(3)) + (255,))
+            for k in range(tag_w if gap_v is not None else 0):
+                strength = int(90 * (1 - k / tag_w)) / 255
+                d.line([(x0 + S + k, y0 + S), (x0 + S + k, y1 - S)], fill=tuple(int(p + (c - p) * strength) for p, c in zip(PANEL, color)))
             if active and progress is not None:                         # the sector you are in fills up as you go through it
                 px = x0 + tag_w + int(progress * (x1 - x0 - tag_w - S))
                 d.rectangle([x0 + tag_w, y0 + S, px, y1 - S], fill=(0, 70, 88, 255))
@@ -549,15 +525,15 @@ class SectorsOverlay(LapOverlay):
             d.text(((x0 + x1) / 2 + 2 * S, (y0 + y1) / 2), _fmt_lap(s["time"]), fill=TEXT if s["time"] else DIM, font=self.f_mid, anchor="mm")
             d.text((x1 - 8 * S, (y0 + y1) / 2), _fmt_gap(gap_v), fill=color, font=self.f_mid, anchor="rm")
         cy0, cy1 = 26 * S + 3 * (self.ROW_H + 3) * S + 4 * S, (h - 8) * S
-        d.rectangle([x0, cy0, x1, cy1], fill=(8, 22, 34, 255), outline=(14, 52, 72, 255), width=S)
+        d.rectangle([x0, cy0, x1, cy1], fill=PANEL, outline=GRID, width=S)
         ref_time = ref.lap_time if ref else None
-        cols = (("BEST", best, None if (best is None or ref_time is None) else best - ref_time), ("LAST", last["time"], last["delta"]), ("REF", ref_time, "REF"))
+        best_gap = best - ref_time if best is not None and ref_time is not None else None
         cw = (x1 - x0) / 3
-        for i, (name, t, g) in enumerate(cols):
+        for i, (name, t, gap) in enumerate((("BEST", best, best_gap), ("LAST", last["time"], last["delta"]), ("REF", ref_time, None))):
             cx = x0 + cw * (i + 0.5)
             d.text((cx, cy0 + 9 * S), name, fill=DIM, font=self.f_small, anchor="mm")
             d.text((cx, cy0 + 22 * S), _fmt_lap(t), fill=TEXT if t else DIM, font=self.f_mid, anchor="mm")
-            d.text((cx, cy0 + 35 * S), "REF" if g == "REF" else _fmt_gap(g), fill=DIM if g in (None, "REF") else _gap_color(g), font=self.f_small, anchor="mm")
+            d.text((cx, cy0 + 35 * S), "REF" if name == "REF" else _fmt_gap(gap), fill=_gap_color(gap), font=self.f_small, anchor="mm")
         _frame(d, w, h, 8)
         self._show(img.convert("RGB").reduce(S))
 
