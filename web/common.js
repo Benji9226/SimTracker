@@ -87,7 +87,8 @@ const App = {
         <span class="ovl-group" title="Small windows on top of the game (the game must run borderless or windowed)"><span class="ovl-lab">Overlays</span>
           <button class="btn small-btn ovl" data-ovl="pedals" title="Throttle, brake and speed">Pedals</button>
           <button class="btn small-btn ovl" data-ovl="delta" title="How far ahead or behind your best lap of this session you are">Delta bar</button>
-          <button class="btn small-btn ovl" data-ovl="sectors" title="Sector times and gaps, last, best and reference lap">Sectors</button></span>
+          <button class="btn small-btn ovl" data-ovl="sectors" title="Sector times and gaps, last, best and reference lap">Sectors</button>
+          <button class="btn small-btn ovl" data-ovl="brakes" title="After each lap: whether to move the brake bias, and why. The number is the share on the front, in %">Brake bias</button></span>
         <span class="pill" id="status"></span>
         <button class="btn small-btn primary" id="updateBtn" hidden></button>
       </div>

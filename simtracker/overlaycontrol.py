@@ -15,7 +15,7 @@ from simtracker.analysis.laps import fmt_time, lap_summary
 from simtracker.paths import FROZEN
 from simtracker.storage.profiles import slug
 
-KINDS = ("pedals", "delta", "sectors")
+KINDS = ("pedals", "delta", "sectors", "brakes")
 _windows: dict[str, subprocess.Popen] = {}        # kind -> the process of that overlay window
 _picked: dict | None = None                       # the lap picked with a Ref circle. Not kept on disk: SimTracker always starts with your own best lap
 _lock = threading.Lock()                          # one click at a time, so a double click never opens two

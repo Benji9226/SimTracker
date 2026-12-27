@@ -96,7 +96,7 @@ A session the game still has open can't be deleted and is reported.
 
 ### Overlays
 
-Three small windows that sit on top of the game (it must run borderless or windowed). Switch them on and off with the *Overlays* buttons at the
+Four small windows that sit on top of the game (it must run borderless or windowed). Switch them on and off with the *Overlays* buttons at the
 top of every page; drag them where you want them and they remember the place.
 
 - **Pedals**: throttle, brake, speed and gear, with a mark when TC or ABS is working.
@@ -104,6 +104,8 @@ top of every page; drag them where you want them and they remember the place.
 - **Sectors**: your three sector times and the gaps to a **reference lap**: your own best lap on this layout in the
   car class you are driving, until you pick another lap with a *Ref* circle on Compare laps (that choice lasts until you close SimTracker). Timing starts
   when you cross the start line; nothing is timed while you leave the garage or drive out of the pits.
+- **Brake bias**: after two full dry laps with the same settings it says whether to move the brake bias (the number is the share on the front, in %), and why. After a
+  change it tells you whether the car really brakes harder. It says nothing about TC or ABS: a test drive showed no gain from those that could be measured.
 
 They only read the numbers the game shares with other programs; nothing is ever written to the game.
 
@@ -247,6 +249,7 @@ There is also a plain text version for the terminal:
     │  ├─ housekeeping.py      the daily clean-up and deleting sessions by hand
     │  ├─ overlaycontrol.py    starts and stops the overlays and picks their reference lap
     │  ├─ overlay.py           draws the overlay windows
+    │  ├─ brakecoach.py        the brake bias advice (aidrecorder.py: the test-drive recorder, off by default)
     │  ├─ lapclock.py          follows the lap you are driving: delta and sector times
     │  ├─ live.py              reads the game's shared memory (read only)
     │  ├─ rivals.py            keeps the fastest laps of other drivers online

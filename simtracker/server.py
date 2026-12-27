@@ -15,7 +15,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from simtracker import api, housekeeping, overlaycontrol, rivals, sessiondata, updater, whatsnew
+from simtracker import aidrecorder, api, housekeeping, overlaycontrol, rivals, sessiondata, updater, whatsnew
 from simtracker.paths import FROZEN, WEB_DIR
 from simtracker.telemetry.finder import TelemetryNotFound, ask_for_folder, find_telemetry_dir
 
@@ -172,6 +172,7 @@ def main():
     updater.leftovers_cleanup()
     updater.start_background()
     housekeeping.start()
+    aidrecorder.start_if_wanted()
     rivals.start()                                  # listens to the game for the fastest laps of other drivers (see rivals.py)
     try:
         srv.serve_forever()

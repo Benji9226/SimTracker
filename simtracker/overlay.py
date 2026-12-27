@@ -1,7 +1,8 @@
-"""The overlays: small windows that stay on top of the game. Three of them, each its own window that you switch on and off:
+"""The overlays: small windows that stay on top of the game. Four of them, each its own window that you switch on and off:
   * pedals: throttle and brake for the last few seconds (with dots where ABS / TC work) and your speed in km/h
   * delta bar: how far ahead or behind your best lap of this session you are, as a bar and a number
   * sectors: the three sector times and gaps to a reference lap, plus last lap, best lap and the reference lap
+  * brake bias: after each lap, whether to move the brake bias, and why (see brakecoach.py)
 
 Each is a separate window, nothing is put inside the game: it reads the live numbers from the game's own shared memory (see live.py) and
 draws them. It only shows over the game when Le Mans Ultimate runs in borderless or windowed mode (not exclusive fullscreen, not VR).
@@ -24,6 +25,7 @@ import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageTk
 
 from simtracker import settings
+from simtracker.brakecoach import LAPS_NEEDED, BrakeCoach
 from simtracker.lapclock import LapTracker, RefClient, Reference, SessionBestTracker
 from simtracker.live import Live
 
@@ -365,8 +367,8 @@ def _port() -> int:
 class LapOverlay(BaseOverlay):
     """Shared by the delta bar and the sectors: the reading loop and the tracker that follows the lap."""
 
-    def __init__(self, size, pos_key, default_pos, read=None, seconds: float | None = None):
-        super().__init__(size, pos_key, default_pos, read, "read_lap", seconds)
+    def __init__(self, size, pos_key, default_pos, read=None, seconds: float | None = None, read_name="read_lap"):
+        super().__init__(size, pos_key, default_pos, read, read_name, seconds)
         self.lock = threading.Lock()
         self.tracker = self._make_tracker()
         self.latest: dict | None = None
@@ -538,7 +540,48 @@ class SectorsOverlay(LapOverlay):
         self._show(img.convert("RGB").reduce(S))
 
 
-OVERLAYS = {"pedals": PedalsOverlay, "delta": DeltaBarOverlay, "sectors": SectorsOverlay}
+class BrakesOverlay(LapOverlay):
+    """The brake bias now, and after each lap one change to make (or none) with a short reason, and what your last change did."""
+    WIDTH, HEIGHT = 262, 66
+
+    def __init__(self, read=None, seconds=None):
+        self.drawn = None
+        super().__init__((self.WIDTH, self.HEIGHT), "overlay_brakes", (-1, 24), read, seconds, "read_brakes")
+
+    def _make_tracker(self) -> BrakeCoach:
+        return BrakeCoach()
+
+    def _lines(self) -> tuple:
+        """What to show: (the big text, its colour, the reason, the line at the bottom)."""
+        c = self.tracker
+        if not self.connected:
+            return "WAITING FOR THE GAME", DIM, "", ""
+        if c.bias is None:
+            return "DRIVE OUT", DIM, f"Advice comes after {LAPS_NEEDED} full laps", ""
+        if c.advice is None:
+            return f"{c.bias:.1f}", TEXT, f"Measuring: {c.laps} of {LAPS_NEEDED} full laps", ""
+        to, result = c.advice["to"], c.advice["result"] or ""
+        return (f"{c.bias:.1f}  >  {to:.1f}", ORANGE, c.advice["why"], result) if to is not None else (f"{c.bias:.1f}  KEEP", CYAN, c.advice["why"], result)
+
+    def _draw(self) -> None:
+        with self.lock:
+            lines = self._lines()
+        if lines == self.drawn:                          # it changes once a lap: no need to draw it again and again
+            return
+        self.drawn = lines
+        big, color, why, result = lines
+        w, h = self.size
+        img = Image.new("RGBA", (w * S, h * S), BG + (255,))
+        d = ImageDraw.Draw(img)
+        d.text((10 * S, 16 * S), "BRAKE BIAS", fill=DIM, font=self.f_small, anchor="lm")
+        d.text(((w - 10) * S, 16 * S), big, fill=color, font=_font(17 if self.tracker.bias is not None else 12), anchor="rm")
+        d.text((10 * S, 36 * S), why, fill=TEXT, font=self.f_mid, anchor="lm")
+        d.text((10 * S, 53 * S), result, fill=DIM, font=self.f_small, anchor="lm")
+        _frame(d, w, h, 8)
+        self._show(img.convert("RGB").reduce(S))
+
+
+OVERLAYS = {"pedals": PedalsOverlay, "delta": DeltaBarOverlay, "sectors": SectorsOverlay, "brakes": BrakesOverlay}
 
 
 def run(kind: str = "pedals", seconds: float | None = None) -> None:
