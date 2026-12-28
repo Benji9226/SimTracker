@@ -10,7 +10,6 @@ import numpy as np
 import pandas as pd
 
 from simtracker import catalog, jsonfile, rivals, sessiondata
-from simtracker.analysis import setup_report
 from simtracker.analysis.consistency import turn_stats
 from simtracker.analysis.corners import corner_report
 from simtracker.analysis.edges import track_edges
@@ -19,7 +18,7 @@ from simtracker.analysis.layout import MAX_RMS, lap_xy, match_to_map, outline_fr
 from simtracker.paths import MAPS_DIR
 from simtracker.storage import profiles, saved_laps, surface
 from simtracker.telemetry.info import car_model
-from simtracker.telemetry.sessions import facts, groups, recorded_at
+from simtracker.telemetry.sessions import groups, recorded_at
 
 
 # ------------------------------------------------------------------ the list of sessions
@@ -301,49 +300,3 @@ def import_lap(name: str, data) -> dict:
     """Keep a lap file from a friend (see saved_laps.import_lap) and say whether it belongs to the track on screen."""
     meta = saved_laps.import_lap(data)
     return {"imported": meta, "same_track": profiles.track_key(sessiondata.info(name)) == profiles.track_key(meta), **saved(name)}
-
-
-# ------------------------------------------------------------------ the Setup page
-def _letter(n: int) -> str:
-    """0 -> A ... 25 -> Z, 26 -> AA ..."""
-    return (_letter(n // 26 - 1) if n >= 26 else "") + chr(65 + n % 26)
-
-
-def setup(name: str, a: str | None = None, b: str | None = None) -> dict:
-    """Setup report for the car and track of session `name`: every run (telemetry file) of that car on that track, what each showed,
-    findings for the run on screen, and a comparison of two runs. Only your own laps are used (see analysis/setup_report.py)."""
-    here = sessiondata.group(name)
-    now = facts(sessiondata.files(here)[-1])
-    if not now:
-        raise ValueError("This session can't be read yet.")
-    who = now["who"][:3]
-    runs, skipped = [], 0
-    for g in groups(sessiondata.FOLDER):
-        for path in sessiondata.files(g):
-            f = facts(path)
-            if not f or f["who"][:3] != who:
-                continue
-            m = setup_report.run_metrics(path)
-            if m and m["n_laps"] >= setup_report.MIN_LAPS:
-                runs.append(m)
-            else:
-                skipped += 1
-    if not runs:
-        raise ValueError(f"Need at least {setup_report.MIN_LAPS} clean laps in one run of this car on this track.")
-    runs.sort(key=lambda r: r["recorded"])
-    same = {r["id"]: setup_report.setup_id(r["setup"]) for r in runs}
-    letters: dict[str, str] = {}                     # runs with the same setup get the same letter
-    for r in runs:
-        letters.setdefault(same[r["id"]], _letter(len(letters)))
-    by_id = {r["id"]: r for r in runs}
-    shown = by_id.get(b) or next((r for r in reversed(runs) if r["id"] in here["files"]), runs[-1])
-    earlier = [r for r in runs if r["recorded"] < shown["recorded"] and same[r["id"]] != same[shown["id"]]]
-    base = by_id.get(a) or (earlier[-1] if earlier else None)
-    turn_list = (profiles.load(sessiondata.info(name)) or {}).get("turns")
-    rows = [{**{k: r[k] for k in ("id", "recorded", "n_laps", "best", "median", "tc_s_per_lap", "abs_pct")},
-             "setup": letters[same[r["id"]]], "session": r["session_type"],
-             "tc": setup_report.setting(r, "VM_TRACTIONCONTROLMAP"), "abs": setup_report.setting(r, "VM_ANTILOCKBRAKESYSTEMMAP")} for r in runs]
-    return {"car": who[2], "track": who[0], "layout": who[1], "runs": rows, "skipped": skipped, "shown": shown["id"],
-            "base": base["id"] if base else None, "findings": setup_report.findings(shown, turn_list),
-            "detail": {k: shown.get(k) for k in ("tyre_inner_minus_outer", "tyre_temp", "pressure", "brake_temp_mean", "brake_temp_peak")},
-            "compare": setup_report.compare(base, shown) if base else None}

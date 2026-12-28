@@ -3,11 +3,13 @@
     python dashboard.py            then open http://localhost:8765 (opens automatically)
 
 This file is the web server: it hands out the pages in web/ and answers their questions. The answers themselves come from
-api.py (sessions, laps, turns, track, setup), overlaycontrol.py (the overlays) and housekeeping.py (clean-up, deleting sessions).
+api.py (sessions, laps, turns, track), overlaycontrol.py (the overlays) and housekeeping.py (clean-up, deleting sessions).
 It only listens on this computer."""
 from __future__ import annotations
 
+import ctypes
 import json
+import os
 import socket
 import sys
 import threading
@@ -15,7 +17,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from simtracker import aidrecorder, api, housekeeping, overlaycontrol, rivals, sessiondata, updater, whatsnew
+from simtracker import api, housekeeping, overlaycontrol, rivals, sessiondata, updater, whatsnew
 from simtracker.paths import FROZEN, WEB_DIR
 from simtracker.telemetry.finder import TelemetryNotFound, ask_for_folder, find_telemetry_dir
 
@@ -25,7 +27,6 @@ MAX_BODY, MAX_IMPORT = 100_000, 3_000_000          # bytes a page may send; a fr
 STATIC = {   # address -> (file in web/, content type)
     "/": ("laps.html", "text/html; charset=utf-8"),
     "/turns": ("turns.html", "text/html; charset=utf-8"),
-    "/setup": ("setup.html", "text/html; charset=utf-8"),
     "/common.js": ("common.js", "application/javascript; charset=utf-8"),
     "/trackview.js": ("trackview.js", "application/javascript; charset=utf-8"),
     "/common.css": ("common.css", "text/css; charset=utf-8"),
@@ -40,7 +41,6 @@ GET = {      # address -> the answer; q = what comes after the "?" in the addres
     "/api/compare": lambda q: api.compare(q["file"], q["ref"], q["other"]),
     "/api/trackmap": lambda q: api.track_map(q["file"]),
     "/api/edges": lambda q: api.edges(q["file"]),
-    "/api/setup": lambda q: api.setup(q["file"], q.get("a"), q.get("b")),
     "/api/saved": lambda q: api.saved(q["file"]),
     "/api/status": lambda q: housekeeping.status(),
     "/api/update": lambda q: updater.status(),
@@ -138,19 +138,17 @@ def _already_running() -> bool:
 
 
 def _stop_with(message: str) -> None:
-    print("\n" + message)
-    if FROZEN:                                   # the double-click program: keep the window open so the text can be read
-        try:
-            input("\nPress Enter to close this window.")
-        except EOFError:
-            pass
+    """SimTracker can't start: say why in a small window (nothing is ever written in the black one)."""
+    if sys.platform == "win32":
+        ctypes.windll.user32.MessageBoxW(None, message, "SimTracker", 0x10)
     sys.exit(1)
 
 
 def main():
+    if FROZEN:                                   # nothing is ever written in the black window, not even an error line of the web server
+        sys.stdout = sys.stderr = open(os.devnull, "w", encoding="utf-8")
     url = f"http://localhost:{PORT}"
     if _already_running():
-        print(f"SimTracker is already running, opening {url}")
         webbrowser.open(url)
         return
     try:
@@ -165,14 +163,13 @@ def main():
         srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     except OSError as e:
         _stop_with(f"Could not start on port {PORT}: {e}\nSomething else is using that port.")
-    print("SimTracker is running. Keep this window open while you use it; close it to stop.")
-    print(f"Reading sessions from {sessiondata.FOLDER}\nDashboard: {url}  (Ctrl+C to stop)")
+    if FROZEN and sys.platform == "win32":
+        ctypes.windll.kernel32.SetConsoleTitleW("SimTracker (close this window to stop)")
     if "--after-update" not in sys.argv:           # after an update the page that is already open reloads itself
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     updater.leftovers_cleanup()
     updater.start_background()
     housekeeping.start()
-    aidrecorder.start_if_wanted()
     rivals.start()                                  # listens to the game for the fastest laps of other drivers (see rivals.py)
     try:
         srv.serve_forever()

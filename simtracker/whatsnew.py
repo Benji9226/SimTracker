@@ -10,11 +10,9 @@ from simtracker import settings
 from simtracker.version import VERSION
 
 NOTES = [
-    {"version": "1.3.4", "title": "Brake bias overlay", "items": [
-        ("New overlay: Brake bias", "A small window that says, after two full dry laps with the same settings, whether to move your brake bias and why. When you change it, it "
-         "measures again and tells you if the car really brakes harder. Switch it on with the Brake bias button at the top of the page."),
-        ("What it looks at", "It compares how much the front and rear wheels slip when you brake hard. The number is the share of the braking on the front wheels, in %. "
-         "It was worked out from one test drive (a GT3 at Spa), so trust the measured result more than the first suggestion. It does not advise on TC or ABS."),
+    {"version": "1.3.4", "title": "Setup page removed", "items": [
+        ("The Setup page is gone", "It did not give advice you could rely on, so it has been taken out. Your saved laps are not touched."),
+        ("A quiet black window", "SimTracker no longer writes anything in the black window. Closing that window still stops SimTracker."),
     ]},
     {"version": "1.3.3", "title": "Delta bar change and bug fixes", "items": [
         ("Delta bar: your best lap of this session", "The delta bar now compares you with your own best lap of this session, and no longer runs off into huge minus numbers. "

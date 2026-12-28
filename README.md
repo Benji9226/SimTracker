@@ -44,13 +44,12 @@ Everyone running an older version then sees the button within a few hours of the
     pip install pyinstaller
     python tools/build_exe.py          # writes dist/SimTracker.exe (about 60 MB)
 
-Three pages:
+Two pages:
 
 | Page | What it is for |
 |------|----------------|
 | **Compare laps** | Click one of your laps and see how it differs from your best lap: time gap, speed, gear, throttle, brake and steering, plus how much time you gained or lost in each turn. |
 | **What to practise** | Looks at your fastest clean laps together (the quickest 50%, at least 3, and never one slower than 120% of your best, so a spin or a slow lap can't spoil the numbers): your *ideal lap* (best time through every turn added up) and the three turns where you lose the most time by being inconsistent. Your saved laps from other days count as extra tries at every turn (there's a tick box to leave them out). |
-| **Setup** | Your runs with this car on this track side by side: which setup each one had, what the tyres, brakes, TC and ABS did, and a few careful suggestions of what to try. |
 
 A *clean lap* is a full lap without a pit visit **that the game counted**. The game gives no lap time to a lap with
 a track-limits penalty, so such a lap is marked *invalid*: it is never your best lap, never saved as your personal
@@ -96,7 +95,7 @@ A session the game still has open can't be deleted and is reported.
 
 ### Overlays
 
-Four small windows that sit on top of the game (it must run borderless or windowed). Switch them on and off with the *Overlays* buttons at the
+Three small windows that sit on top of the game (it must run borderless or windowed). Switch them on and off with the *Overlays* buttons at the
 top of every page; drag them where you want them and they remember the place.
 
 - **Pedals**: throttle, brake, speed and gear, with a mark when TC or ABS is working.
@@ -104,8 +103,6 @@ top of every page; drag them where you want them and they remember the place.
 - **Sectors**: your three sector times and the gaps to a **reference lap**: your own best lap on this layout in the
   car class you are driving, until you pick another lap with a *Ref* circle on Compare laps (that choice lasts until you close SimTracker). Timing starts
   when you cross the start line; nothing is timed while you leave the garage or drive out of the pits.
-- **Brake bias**: after two full dry laps with the same settings it says whether to move the brake bias (the number is the share on the front, in %), and why. After a
-  change it tells you whether the car really brakes harder. It says nothing about TC or ABS: a test drive showed no gain from those that could be measured.
 
 They only read the numbers the game shares with other programs; nothing is ever written to the game.
 
@@ -244,12 +241,11 @@ There is also a plain text version for the terminal:
     │
     ├─ simtracker/           the Python code
     │  ├─ server.py            the small local web server behind the dashboard
-    │  ├─ api.py               the answers for the pages: sessions, laps, turns, track, setup, saved laps
+    │  ├─ api.py               the answers for the pages: sessions, laps, turns, track, saved laps
     │  ├─ sessiondata.py       opens a session (all its runs) and keeps it ready for the pages
     │  ├─ housekeeping.py      the daily clean-up and deleting sessions by hand
     │  ├─ overlaycontrol.py    starts and stops the overlays and picks their reference lap
     │  ├─ overlay.py           draws the overlay windows
-    │  ├─ brakecoach.py        the brake bias advice (aidrecorder.py: the test-drive recorder, off by default)
     │  ├─ lapclock.py          follows the lap you are driving: delta and sector times
     │  ├─ live.py              reads the game's shared memory (read only)
     │  ├─ rivals.py            keeps the fastest laps of other drivers online
@@ -277,7 +273,6 @@ There is also a plain text version for the terminal:
     │  │  ├─ consistency.py      ideal lap and per-turn consistency
     │  │  ├─ layout.py           fits a lap onto the track drawing (the dot on the map)
     │  │  ├─ edges.py            the track surface
-    │  │  ├─ setup_report.py     the Setup page's measurements
     │  │  └─ report.py           text report and picture
     │  └─ setup/               reads the setup out of a telemetry file
     │
@@ -285,7 +280,6 @@ There is also a plain text version for the terminal:
     │  ├─ laps.html            Compare laps page
     │  ├─ trackview.js         its big track view, with the playback
     │  ├─ turns.html           What to practise page
-    │  ├─ setup.html           Setup page
     │  ├─ common.js / .css     shared header and styling
     │  └─ plotly.min.js        charts (bundled, so it works offline)
     │

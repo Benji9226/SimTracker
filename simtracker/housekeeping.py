@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import threading
 import time
-from datetime import datetime
 from pathlib import Path
 
 from simtracker import api, sessiondata, settings
@@ -109,8 +108,8 @@ def _cleanup_every_day() -> None:
     while True:
         try:
             run_cleanup()
-        except Exception as e:                   # never let clean-up take the dashboard down
-            print(f"{datetime.now():%H:%M}  telemetry clean-up failed: {e}")
+        except Exception:                        # never let clean-up take the dashboard down: it tries again tomorrow
+            pass
         time.sleep(24 * 3600)
 
 

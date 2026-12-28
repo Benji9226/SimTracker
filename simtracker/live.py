@@ -11,9 +11,7 @@ Where things are (the game's structures are packed to 4 bytes, so the sizes simp
     inside a slot: elapsed time (double) at 12, velocity (3 doubles, m/s) at 184, gear (int) at 352,
         raw throttle (double, 0..1) at 388, raw brake at 396, raw steering (-1..1) at 404,
         throttle and brake after the car's driver aids (the same as the raw ones, minus what TC or ABS took away) at 420 and 428,
-        "ABS is working" (1 byte) at 746, "TC is working" (1 byte) at 747, the highest TC level of this car at 751, the highest ABS level at 757,
-        brake bias (double, the share on the rear) at 664, TC / TC slip / TC cut / ABS levels at 750 / 752 / 754 / 756,
-        the four wheels (FL, FR, RL, RR) from 848, 260 bytes each: rotation (double, rad/s) at 40, surface (1 = wet) at 176.
+        "ABS is working" (1 byte) at 746, "TC is working" (1 byte) at 747, the highest TC level of this car at 751, the highest ABS level at 757.
 """
 from __future__ import annotations
 
@@ -26,8 +24,6 @@ _NAME = "LMU_Data"
 _TELEMETRY = 332 + 1300 + 126832          # where the telemetry part begins
 _SLOT, _SLOTS, _TOTAL = 1888, 104, 324820
 _READ = 760                               # bytes read from the player's slot: everything up to the driver-aid levels
-
-_WHEELS, _WHEEL = 848, 260
 
 # ---- lap timing: the scoring part of the block (about 5 updates a second) plus a few numbers of the player's telemetry slot ----
 _SCORING = 332 + 1300                    # where the scoring part begins
@@ -148,23 +144,3 @@ class Live:
                 "track": _text(info, 0, 64), "track_len": track_len, "car_class": _text(rec, 200, 24),
                 "dist": dist, "sector": struct.unpack_from("<b", rec, 102)[0], "in_pits": bool(rec[198]),
                 "best_lap": best_lap, "last_lap": last_lap, "cur_s1": cur_s1, "cur_s12": cur_s12}
-
-    def read_brakes(self) -> dict | None:
-        """What the brake bias overlay needs: the lap numbers of read_lap, plus the pedals, how fast each wheel turns, and the brake bias, TC and ABS
-        settings: (bias in % on the front, TC, TC slip, TC cut, ABS)."""
-        lap = self.read_lap()
-        try:
-            slot = self._player_slot(_SLOT) if lap else None
-        except (OSError, ValueError):
-            return None
-        if slot is None:
-            return None
-        number = lambda at: struct.unpack_from("<d", slot, at)[0]
-        wheels = [_WHEELS + i * _WHEEL for i in range(4)]
-        speed = math.sqrt(sum(number(at) ** 2 for at in (184, 192, 200)))          # from the same reading as the wheels
-        values = [number(12), speed, number(396), number(404), *(number(w + 40) for w in wheels)]
-        bias = 100 - 100 * number(664)
-        if not all(math.isfinite(x) for x in (*values, bias)) or not 0 < bias < 100:
-            return None
-        return {**lap, **dict(zip(("t", "speed_ms", "brake", "steer", "rot_fl", "rot_fr", "rot_rl", "rot_rr"), values)),
-                "wet": float(any(slot[w + 176] == 1 for w in wheels)), "settings": (round(bias, 1), slot[750], slot[752], slot[754], slot[756])}

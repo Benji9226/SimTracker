@@ -69,15 +69,14 @@ const App = {
   pending: null,       // a session that could not be opened yet (the game still has its file locked); retried
   sessions: [], labels: {}, known: "", mtimes: {},
 
-  // page: "laps" | "turns" | "setup".  onSession(file, refreshOnly) loads a session into the page. It must return false
+  // page: "laps" | "turns".  onSession(file, refreshOnly) loads a session into the page. It must return false
   // when the session could not be opened, and in that case must leave what is on screen alone.
   start(page, onSession) {
     document.querySelector("header").innerHTML = `
       <div class="bar">
         <h1>SimTracker</h1>
         <nav><a href="/" class="${page === "laps" ? "active" : ""}">Compare laps</a>
-             <a href="/turns" class="${page === "turns" ? "active" : ""}">What to practise</a>
-             <a href="/setup" class="${page === "setup" ? "active" : ""}">Setup</a></nav>
+             <a href="/turns" class="${page === "turns" ? "active" : ""}">What to practise</a></nav>
         <select id="sessions" hidden></select>
         <div class="dd" id="sessionDd">
           <button type="button" class="dd-btn" id="ddBtn" aria-haspopup="listbox" aria-expanded="false"><span id="ddLabel">Sessions…</span><span class="caret">▾</span></button>
@@ -87,8 +86,7 @@ const App = {
         <span class="ovl-group" title="Small windows on top of the game (the game must run borderless or windowed)"><span class="ovl-lab">Overlays</span>
           <button class="btn small-btn ovl" data-ovl="pedals" title="Throttle, brake and speed">Pedals</button>
           <button class="btn small-btn ovl" data-ovl="delta" title="How far ahead or behind your best lap of this session you are">Delta bar</button>
-          <button class="btn small-btn ovl" data-ovl="sectors" title="Sector times and gaps, last, best and reference lap">Sectors</button>
-          <button class="btn small-btn ovl" data-ovl="brakes" title="After each lap: whether to move the brake bias, and why. The number is the share on the front, in %">Brake bias</button></span>
+          <button class="btn small-btn ovl" data-ovl="sectors" title="Sector times and gaps, last, best and reference lap">Sectors</button></span>
         <span class="pill" id="status"></span>
         <button class="btn small-btn primary" id="updateBtn" hidden></button>
       </div>
