@@ -170,6 +170,7 @@ def main():
     updater.leftovers_cleanup()
     updater.start_background()
     housekeeping.start()
+    overlaycontrol.start_remembered(PORT)
     rivals.start()                                  # listens to the game for the fastest laps of other drivers (see rivals.py)
     try:
         srv.serve_forever()

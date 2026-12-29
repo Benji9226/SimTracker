@@ -10,6 +10,13 @@ from simtracker import settings
 from simtracker.version import VERSION
 
 NOTES = [
+    {"version": "1.3.5", "title": "Spotter", "items": [
+        ("A voice that watches the cars around you", "It says car left, car right, cars both sides, still there, and clear when they are gone. Switch it on with the Spotter "
+         "button at the top of the page. SimTracker remembers your choice and starts it by itself next time."),
+        ("Fast car behind", "It warns you when a much faster car, such as a Hypercar, is about to catch you."),
+        ("When it is silent", "In the pits, in qualifying, on the formation lap and when you drive slower than 36 km/h."),
+        ("Keep using your mirrors", "The spotter helps, but it can be wrong."),
+    ]},
     {"version": "1.3.4", "title": "Setup page removed", "items": [
         ("The Setup page is gone", "It did not give advice you could rely on, so it has been taken out. Your saved laps are not touched."),
         ("A quiet black window", "SimTracker no longer writes anything in the black window. Closing that window still stops SimTracker."),

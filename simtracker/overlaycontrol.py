@@ -1,4 +1,4 @@
-"""The dashboard's side of the overlays: starting and stopping their windows, and telling them which lap to compare with.
+"""The dashboard's side of the overlays and the spotter: starting and stopping their windows, and telling them which lap to compare with.
 
 Each overlay (overlay.py) is a separate process. The sectors overlay asks here for its reference lap, and hands back where the track's sector lines are."""
 from __future__ import annotations
@@ -10,12 +10,12 @@ import sys
 import threading
 from pathlib import Path
 
-from simtracker import api, rivals, sessiondata, settings
+from simtracker import api, rivals, sessiondata, settings, spotter
 from simtracker.analysis.laps import fmt_time, lap_summary
 from simtracker.paths import FROZEN
 from simtracker.storage.profiles import slug
 
-KINDS = ("pedals", "delta", "sectors")
+KINDS = ("pedals", "delta", "sectors", "spotter")          # the spotter is a voice, not a window, but it is switched on and off in the same way
 _windows: dict[str, subprocess.Popen] = {}        # kind -> the process of that overlay window
 _picked: dict | None = None                       # the lap picked with a Ref circle. Not kept on disk: SimTracker always starts with your own best lap
 _lock = threading.Lock()                          # one click at a time, so a double click never opens two
@@ -23,20 +23,34 @@ _lock = threading.Lock()                          # one click at a time, so a do
 
 # ------------------------------------------------------------------ the windows
 def running() -> dict:
+    """Which are on, and "problem": why the spotter stopped by itself (or None)."""
+    voiceless = "spotter" in _windows and _windows["spotter"].poll() == spotter.NO_VOICE
+    return {**_on(), "problem": "The spotter needs a Windows voice, and Windows could not make one on this computer." if voiceless else None}
+
+
+def _on() -> dict:
     return {k: k in _windows and _windows[k].poll() is None for k in KINDS}
 
 
 def switch(kind: str, action: str, port: int) -> dict:
     """Start or stop one overlay window. Returns which are running now."""
     with _lock:
-        on = running().get(kind)
+        on = _on().get(kind)
+        if kind == "spotter" and action in ("start", "stop"):
+            settings.save({"spotter": action == "start"})          # remembered: next time SimTracker starts it as you left it
         if action == "start" and on is False:
             program = [sys.executable] if FROZEN else [sys.executable, str(Path(__file__).resolve().parent.parent / "dashboard.py")]
-            _windows[kind] = subprocess.Popen([*program, "--overlay", kind, "--parent", str(os.getpid()), "--port", str(port)],      # it closes itself when this program closes
+            _windows[kind] = subprocess.Popen([*program, *(["--spotter"] if kind == "spotter" else ["--overlay", kind]), "--parent", str(os.getpid()), "--port", str(port)],      # it closes itself when this program closes
                                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         elif action == "stop" and on:
             _stop(kind)
         return running()
+
+
+def start_remembered(port: int) -> None:
+    """When SimTracker starts: the spotter, if you left it on."""
+    if settings.load().get("spotter") is True:
+        switch("spotter", "start", port)
 
 
 def _stop(kind: str) -> None:
@@ -49,7 +63,7 @@ def _stop(kind: str) -> None:
 
 @atexit.register
 def _stop_all() -> None:
-    for kind, on in running().items():
+    for kind, on in _on().items():
         if on:
             _stop(kind)
 

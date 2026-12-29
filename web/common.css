@@ -159,4 +159,4 @@ dialog#whatsnew::backdrop { background:rgba(1,5,10,.8); }
 /* the three overlay switches in the header */
 .ovl-group { display:inline-flex; align-items:center; gap:4px; }
 .ovl-lab { font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--dim); margin-right:4px; }
-button.ovl.on { color:#031219; background:linear-gradient(180deg, #5af3ff, #00c3dd); border-color:#bff9ff; text-shadow:none; box-shadow:0 0 10px rgba(0,229,255,.55); }
+button.ovl.on, button.ovl.on:hover:not(:disabled) { color:#031219; background:linear-gradient(180deg, #5af3ff, #00c3dd); border-color:#bff9ff; text-shadow:none; box-shadow:0 0 10px rgba(0,229,255,.55); }

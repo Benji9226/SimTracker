@@ -106,6 +106,14 @@ top of every page; drag them where you want them and they remember the place.
 
 They only read the numbers the game shares with other programs; nothing is ever written to the game.
 
+### Spotter
+
+A voice that says *car left*, *car right*, *cars both sides*, *still there*, *clear left / right*, *all clear*, and *fast car behind* when a much faster car
+is about to catch you. Switch it on with the *Spotter* button at the top of every page; SimTracker remembers your choice and starts it by itself next time. It
+uses the voice built into Windows (an English one if there is one) and makes the clips on your computer the first time. It is silent in the pits, on the formation
+lap, when you drive slower than 36 km/h, and in qualifying, where the other cars are usually invisible. Of the other cars it reads position, speed, class and pit status only, never a name, and keeps none of it.
+It helps, but it can be wrong: keep using your mirrors.
+
 ### Saved laps
 
 Your **personal best** for each track and car is saved automatically, and replaced whenever you set a faster
@@ -244,8 +252,9 @@ There is also a plain text version for the terminal:
     │  ├─ api.py               the answers for the pages: sessions, laps, turns, track, saved laps
     │  ├─ sessiondata.py       opens a session (all its runs) and keeps it ready for the pages
     │  ├─ housekeeping.py      the daily clean-up and deleting sessions by hand
-    │  ├─ overlaycontrol.py    starts and stops the overlays and picks their reference lap
+    │  ├─ overlaycontrol.py    starts and stops the overlays and the spotter, and picks the overlays' reference lap
     │  ├─ overlay.py           draws the overlay windows
+    │  ├─ spotter.py           decides when the spotter speaks (voice.py: makes and plays the clips)
     │  ├─ lapclock.py          follows the lap you are driving: delta and sector times
     │  ├─ live.py              reads the game's shared memory (read only)
     │  ├─ rivals.py            keeps the fastest laps of other drivers online

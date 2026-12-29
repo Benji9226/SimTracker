@@ -3,7 +3,7 @@
 Le Mans Ultimate publishes a read-only block of memory called "LMU_Data" for tools like this (Studio 397 ships the description of it with the
 game, in Support\\SharedMemoryInterface). It needs the game setting "Enable external plugins" switched on (Settings.JSON, on by default), and
 nothing has to be installed or changed in the game's folder. This module only ever READS from it: it never writes, never takes the game's
-lock, and never touches other drivers' data (the block also holds the whole field, which is not read).
+lock, and of the other cars it only reads (for the spotter) where they are, how fast they go, their class and whether they are in the pits: never a name.
 
 Where things are (the game's structures are packed to 4 bytes, so the sizes simply add up; the total, 324,820 bytes, matches the block):
     general data 332 bytes + paths 1,300 + scoring 126,832  ->  the telemetry part starts at byte 128,464:
@@ -34,6 +34,9 @@ _VEHICLE = 584
 # inside a car record: id (int) at 0, sector (1 = first, 2 = second, 0 = third) at 102,
 #   distance around the lap (double) at 104, best lap at 144, last lap at 168,
 #   the current lap's sector 1 / sector 1+2 at 176 / 184 (when valid), is-player (1 byte) at 196, in the pits at 198, class (32 bytes) at 200
+# for the spotter: scoring information: the session's clock (double) at 68, game phase (1 byte) at 108, you are driving (1 byte) at 115;
+#   telemetry slot: id (int) at 0, position (3 doubles, m) at 160, velocity as seen from the car at 184, the car's direction (3 x 3 doubles) at 232.
+#   Seen from a car: +x is left, +y is up, +z is back.
 
 
 def _text(raw: bytes, start: int, size: int) -> str:
@@ -47,6 +50,7 @@ class Live:
         self._handle = None
         self._ptr = None
         self._k = None
+        self._moved: dict[int, tuple] = {}    # car -> (its position, when it got there): see read_traffic
         self._scoring_slot = 0                # where the player's car was found in the scoring part
         if sys.platform == "win32":
             k = ctypes.windll.kernel32
@@ -144,3 +148,62 @@ class Live:
                 "track": _text(info, 0, 64), "track_len": track_len, "car_class": _text(rec, 200, 24),
                 "dist": dist, "sector": struct.unpack_from("<b", rec, 102)[0], "in_pits": bool(rec[198]),
                 "best_lap": best_lap, "last_lap": last_lap, "cur_s1": cur_s1, "cur_s12": cur_s12}
+
+    def read_traffic(self) -> dict | None:
+        """What the spotter needs: {"me": your car, "cars": the others as seen from your seat} (see spotter.py). None while you have no car."""
+        if not self._open():
+            return None
+        try:
+            count, mine, has_car = ctypes.string_at(self._ptr + _TELEMETRY, 3)
+            if not has_car or mine >= _SLOTS:
+                return None
+            info = ctypes.string_at(self._ptr + _SCORING, 116)
+            where = {}
+            for i in range(min(count, _SLOTS)):                       # only these two pieces of each slot: the names lie between them
+                at = self._ptr + _TELEMETRY + 4 + i * _SLOT
+                where[struct.unpack("<i", ctypes.string_at(at, 4))[0]] = (i == mine, struct.unpack("<18d", ctypes.string_at(at + 160, 144)))
+            t = struct.unpack("<d", ctypes.string_at(self._ptr + _TELEMETRY + 4 + mine * _SLOT + 12, 8))[0]
+            score = {}
+            for i in range(min(max(struct.unpack_from("<i", info, 104)[0], 0), _SLOTS)):
+                at = self._ptr + _VEHICLES + i * _VEHICLE
+                rec = ctypes.string_at(at + 104, 120)
+                score[struct.unpack("<i", ctypes.string_at(at, 4))[0]] = (struct.unpack_from("<d", rec, 0)[0], bool(rec[94]), _text(rec, 96, 24))
+        except (OSError, ValueError, struct.error):
+            return None
+        me = next((cid for cid, (is_me, _) in where.items() if is_me), None)
+        if me is None or me not in score:
+            return None
+        pos, turn, going = _placed(where[me][1])
+        track_len, clock = struct.unpack_from("<d", info, 88)[0], struct.unpack_from("<d", info, 68)[0]
+        speed = math.hypot(*going)
+        dist, pits, car_class = score[me]
+        if not all(math.isfinite(x) for x in (t, speed, *pos, track_len, clock, dist)):
+            return None
+        cars, moved = [], {}
+        for cid, (is_me, numbers) in where.items():
+            if is_me or cid not in score or not all(math.isfinite(x) for x in numbers):
+                continue
+            p, their_turn, their_going = _placed(numbers)
+            if p == (0.0, 0.0, 0.0):                                  # not on the track yet
+                continue
+            before = self._moved.get(cid)
+            moved[cid] = before if before and before[0] == p and before[1] <= t else (p, t)
+            late = min(t - moved[cid][1], 0.25)                       # online a car's position can stand still between updates: it has driven on meanwhile
+            x, y, z = _seen_from(turn, [a + v * late - b for a, v, b in zip(p, their_going, pos)])
+            cars.append({"id": cid, "x": x, "y": y, "z": z, "closing": -_seen_from(turn, [a - b for a, b in zip(their_going, going)])[2],
+                         "same_way": sum(turn[3 * r + 2] * their_turn[3 * r + 2] for r in range(3)), "v": math.hypot(*their_going),
+                         "dist": score[cid][0], "pits": score[cid][1], "car_class": score[cid][2]})
+        self._moved = moved
+        return {"me": {"t": t, "time": clock, "v": speed, "dist": dist, "track_len": track_len, "pits": pits, "car_class": car_class,
+                       "phase": info[108], "session": struct.unpack_from("<i", info, 64)[0], "driving": bool(info[115])}, "cars": cars}
+
+
+def _placed(numbers: tuple) -> tuple:
+    """(position, direction, velocity in the world) from the 18 numbers at 160 in a telemetry slot (position, velocity, acceleration, direction)."""
+    turn = numbers[9:]
+    return numbers[:3], turn, [sum(turn[3 * r + c] * numbers[3 + c] for c in range(3)) for r in range(3)]
+
+
+def _seen_from(turn: tuple, world) -> list[float]:
+    """A direction in the world as seen from a car: (left, up, back)."""
+    return [sum(turn[3 * r + c] * world[r] for r in range(3)) for c in range(3)]
