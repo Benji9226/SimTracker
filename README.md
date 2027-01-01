@@ -99,7 +99,7 @@ Three small windows that sit on top of the game (it must run borderless or windo
 top of every page; drag them where you want them and they remember the place.
 
 - **Pedals**: throttle, brake, speed and gear, with a mark when TC or ABS is working.
-- **Delta bar**: how far ahead or behind **your best lap of this session** you are. It says *NO LAP YET* until you have finished one lap.
+- **Delta bar**: how far ahead or behind **your best lap of this session** you are. It says *NO LAP YET* until you have finished one lap, and *NOT ON A LAP* in the garage, in the pit lane and on the out lap.
 - **Sectors**: your three sector times and the gaps to a **reference lap**: your own best lap on this layout in the
   car class you are driving, until you pick another lap with a *Ref* circle on Compare laps (that choice lasts until you close SimTracker). Timing starts
   when you cross the start line; nothing is timed while you leave the garage or drive out of the pits.
@@ -110,9 +110,16 @@ They only read the numbers the game shares with other programs; nothing is ever 
 
 A voice that says *car left*, *car right*, *cars both sides*, *still there*, *clear left / right*, *all clear*, and *fast car behind* when a much faster car
 is about to catch you. Switch it on with the *Spotter* button at the top of every page; SimTracker remembers your choice and starts it by itself next time. It
-uses the voice built into Windows (an English one if there is one) and makes the clips on your computer the first time. It is silent in the pits, on the formation
-lap, when you drive slower than 36 km/h, and in qualifying, where the other cars are usually invisible. Of the other cars it reads position, speed, class and pit status only, never a name, and keeps none of it.
+is silent in the pits, on the formation lap, when you drive slower than 36 km/h, and in qualifying, where the other cars are usually invisible. Of the other cars it reads position, speed, class and pit status only, never a name, and keeps none of it.
 It helps, but it can be wrong: keep using your mirrors.
+
+It always finishes what it is saying, and then says only what is still true. In a pack it says *clear* when there really is a gap.
+
+After a crash it says what is newly broken: body damage and where, suspension damage per wheel, a lost part or wheel, a puncture. Scratches that do not slow the
+car down are not mentioned. It waits about two seconds, and longer while cars are close to you.
+It says *no damage* only after a hard hit, and only when the game told it about the suspension too. Damage calls also work in qualifying.
+
+The voice ships with the program (`web/voice`). It was made with [Kokoro](https://github.com/hexgrad/kokoro) (Apache 2.0), British voice *Fable*, with a radio sound added.
 
 ### Saved laps
 
@@ -254,7 +261,7 @@ There is also a plain text version for the terminal:
     │  ├─ housekeeping.py      the daily clean-up and deleting sessions by hand
     │  ├─ overlaycontrol.py    starts and stops the overlays and the spotter, and picks the overlays' reference lap
     │  ├─ overlay.py           draws the overlay windows
-    │  ├─ spotter.py           decides when the spotter speaks (voice.py: makes and plays the clips)
+    │  ├─ spotter.py           decides when the spotter speaks (voice.py: plays the clips in web/voice; damage.py: what is broken after a crash)
     │  ├─ lapclock.py          follows the lap you are driving: delta and sector times
     │  ├─ live.py              reads the game's shared memory (read only)
     │  ├─ rivals.py            keeps the fastest laps of other drivers online

@@ -10,7 +10,7 @@ import sys
 import threading
 from pathlib import Path
 
-from simtracker import api, rivals, sessiondata, settings, spotter
+from simtracker import api, rivals, sessiondata, settings
 from simtracker.analysis.laps import fmt_time, lap_summary
 from simtracker.paths import FROZEN
 from simtracker.storage.profiles import slug
@@ -23,19 +23,14 @@ _lock = threading.Lock()                          # one click at a time, so a do
 
 # ------------------------------------------------------------------ the windows
 def running() -> dict:
-    """Which are on, and "problem": why the spotter stopped by itself (or None)."""
-    voiceless = "spotter" in _windows and _windows["spotter"].poll() == spotter.NO_VOICE
-    return {**_on(), "problem": "The spotter needs a Windows voice, and Windows could not make one on this computer." if voiceless else None}
-
-
-def _on() -> dict:
+    """Which are on."""
     return {k: k in _windows and _windows[k].poll() is None for k in KINDS}
 
 
 def switch(kind: str, action: str, port: int) -> dict:
     """Start or stop one overlay window. Returns which are running now."""
     with _lock:
-        on = _on().get(kind)
+        on = running().get(kind)
         if kind == "spotter" and action in ("start", "stop"):
             settings.save({"spotter": action == "start"})          # remembered: next time SimTracker starts it as you left it
         if action == "start" and on is False:
@@ -63,7 +58,7 @@ def _stop(kind: str) -> None:
 
 @atexit.register
 def _stop_all() -> None:
-    for kind, on in _on().items():
+    for kind, on in running().items():
         if on:
             _stop(kind)
 

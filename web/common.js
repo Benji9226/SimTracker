@@ -88,7 +88,7 @@ const App = {
           <button class="btn small-btn ovl" data-ovl="delta" title="How far ahead or behind your best lap of this session you are">Delta bar</button>
           <button class="btn small-btn ovl" data-ovl="sectors" title="Sector times and gaps, last, best and reference lap">Sectors</button></span>
         <span class="ovl-group"><span class="ovl-lab">Voice</span>
-          <button class="btn small-btn ovl" data-ovl="spotter" title="A voice that says when a car is beside you, when it is clear, and when a much faster car comes up behind. Silent in qualifying. SimTracker remembers if you left it on">Spotter</button></span>
+          <button class="btn small-btn ovl" data-ovl="spotter" title="A voice that says when a car is beside you, when it is clear, and when a much faster car comes up behind. Silent about other cars in qualifying. After a crash it says what is damaged. SimTracker remembers if you left it on">Spotter</button></span>
         <span class="pill" id="status"></span>
         <button class="btn small-btn primary" id="updateBtn" hidden></button>
       </div>
@@ -111,8 +111,6 @@ const App = {
     document.querySelectorAll("button.ovl").forEach(b => b.onclick = () => {
       const action = b.classList.contains("on") ? "stop" : "start";
       apiPost("/api/overlay", { kind: b.dataset.ovl, action }).then(overlayShow).catch(() => {});
-      if (b.dataset.ovl === "spotter" && action === "start")          // making the voice takes a few seconds the first time: see whether it worked
-        setTimeout(() => api("/api/overlay").then(r => { overlayShow(r); if (r.problem) alert(r.problem); }).catch(() => {}), 9000);
     });
     Updates.start();
     WhatsNew.start();

@@ -48,7 +48,7 @@ class LapTracker:
         self._timed_before = True                 # ... and so was the lap before (True at first: that lap was before we were looking)
         self.d = 0.0                              # distance along the lap, metres (carried forward between the game's updates)
         self.tl = 0.0                             # time into the lap, seconds
-        self.delta: float | None = None           # smoothed delta to the reference (+ behind), None without a reference
+        self.delta: float | None = None           # smoothed delta to the reference (+ behind), None without a reference or when not on a timed lap
         self.sector = 0                           # 0, 1, 2: the sector you are in now (first, second, third)
         self.d_info: dict | None = None
         self._t_prev = None
@@ -142,7 +142,7 @@ class LapTracker:
         self.tl = max(t - d["lap_start"], 0.0)
         self.series_t.append(self.tl)
         self.series_d.append(self.d)
-        if self.ref and track_len:
+        if self.ref and track_len and self.timing and d.get("driving", True):          # only on a real lap: not in the garage, the pit lane or on the out lap
             raw = self.tl - self.ref.time_at(self.d / track_len)
             a = 1.0 - math.exp(-dt / SMOOTH_S) if dt > 0 else 1.0
             self.delta = raw if self.delta is None else self.delta + (raw - self.delta) * a

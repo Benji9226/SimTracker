@@ -419,7 +419,7 @@ class DeltaBarOverlay(LapOverlay):
         img = Image.new("RGBA", (w * S, h * S), BG + (255,))
         d = ImageDraw.Draw(img)
         with self.lock:
-            connected, driving, delta = self.connected, self.latest is not None, self.tracker.delta
+            connected, driving, delta, no_lap = self.connected, self.latest is not None, self.tracker.delta, self.tracker.ref is None
         bx0, bx1, by0, by1 = 9 * S, (w - 9) * S, 16 * S, 25 * S
         mid = (bx0 + bx1) // 2
         d.rectangle([bx0, by0, bx1, by1], fill=PANEL, outline=PANEL_LINE, width=S)
@@ -439,7 +439,7 @@ class DeltaBarOverlay(LapOverlay):
             d.line([(x, by0 - S), (x, by1 + S)], fill=BRIGHT, width=2 * S)
             d.text((mid, 8 * S), _fmt_gap(delta), fill=color, font=self.f_small, anchor="mm")       # the number sits over the centre line
         else:
-            text = "WAITING" if not connected else "PAUSED" if not driving else "NO LAP YET"
+            text = "WAITING" if not connected else "PAUSED" if not driving else "NO LAP YET" if no_lap else "NOT ON A LAP"
             d.text((mid, 8 * S), text, fill=DIM, font=self.f_small, anchor="mm")
         d.line([(mid, by0 - 2 * S), (mid, by1 + 2 * S)], fill=CYAN, width=S)
         _frame(d, w, h, 6)

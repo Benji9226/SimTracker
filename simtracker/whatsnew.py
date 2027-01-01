@@ -10,6 +10,14 @@ from simtracker import settings
 from simtracker.version import VERSION
 
 NOTES = [
+    {"version": "1.3.6", "title": "Better spotter and delta bar fix", "items": [
+        ("A new voice", "The spotter has a new, clearer voice that is built into SimTracker, so it sounds the same on every computer."),
+        ("Calmer in a pack", "The spotter finishes what it is saying and then only says what is still true. It waits for a real gap before it says clear, and "
+         "says still there much less often."),
+        ("Damage after a crash", "About two seconds after a crash it says what is damaged and where: body, suspension, a puncture or a lost part. Cars around you always "
+         "come first, and light scratches are not mentioned. This part is new and has not been tested in many real crashes yet."),
+        ("Delta bar stops in the garage", "It only counts on a real timed lap now. In the garage, in the pit lane and on the out lap it says NOT ON A LAP."),
+    ]},
     {"version": "1.3.5", "title": "Spotter", "items": [
         ("A voice that watches the cars around you", "It says car left, car right, cars both sides, still there, and clear when they are gone. Switch it on with the Spotter "
          "button at the top of the page. SimTracker remembers your choice and starts it by itself next time."),

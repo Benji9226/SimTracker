@@ -1,4 +1,5 @@
 """The spotter: a voice that says when a car is beside you, when it is clear again, and when a much faster car comes up behind.
+After a crash it also says what is broken (damage.py).
 
 It runs as a process of its own (switched on with the Spotter button, see overlaycontrol.py), reads where the cars are from the game's shared memory
 (Live.read_traffic: positions and speeds, no names, nothing is kept) and plays short clips (voice.py).
@@ -18,6 +19,8 @@ from collections import deque
 
 import numpy as np
 
+from simtracker.damage import Damage
+
 # ---- beside you (metres between the middles of the cars; cars are about 4.6 to 5.1 m long and 2 m wide)
 AHEAD, BEHIND = 4.6, 4.8             # nearer than this lengthwise: beside you
 GONE = 5.6                           # further than this lengthwise: no longer beside you
@@ -29,7 +32,8 @@ SAME_WAY = 0.5                       # cosine of the angle between the cars: bel
 SEEN_TWICE = 2                       # readings before a car counts as beside you: one odd reading never makes a call
 FORGET_S = 0.15                      # ... that lie at most this far apart
 CLEAR_AFTER_S = 0.25                 # the gap has to last this long before "clear"
-STILL_EVERY_S = 4.0
+STILL_AFTER_S, STILL_EVERY_S = 8.0, 20.0          # "still there": this long after the last call, and this long after the last "still there"
+NEXT_AHEAD, NEXT_BEHIND, NEXT_ONE_S = 7.0, 9.0, 3.0          # with the next car this close on the same side it is not really clear yet: "clear" waits for it, at most this long
 MIN_SPEED = 10.0                     # m/s: silent when you drive slower than this
 SILENT_PHASES = (2, 3, 4, 7, 9)      # grid walk, formation lap, start lights, session stopped, paused
 QUALIFYING = range(5, 9)             # the game's numbers for qualifying sessions. There the others are usually invisible and can't be hit, but the game still
@@ -44,6 +48,7 @@ FAST_AGAIN_S = 3.0                   # the same car is announced again only afte
 FAST_PAUSE_S = 6.0                   # at least this long between two of these calls
 
 LEFT, RIGHT = "left", "right"
+NOTHING, NEW_CAR, ANYTHING = 0, 1, 2          # what the voice is free for
 
 
 def _early(c: dict) -> float:
@@ -61,30 +66,36 @@ class Spotter:
         self.beside: dict[int, dict] = {}            # car -> {"side", "gone": since when it is no longer beside you, or None}
         self.seen: dict[int, tuple] = {}             # car -> (side, readings that it is there, when the last one was)
         self.told = {LEFT: False, RIGHT: False}      # what the driver was told last
-        self.told_at = 0.0
+        self.told_at, self.still_at = 0.0, -1e9
+        self.empty = {LEFT: 0.0, RIGHT: 0.0}         # since when nobody is there (None: somebody is)
+        self.next_one: set[str] = set()              # sides where another car is right in front of or behind the gap
+        self.crowded = False                         # cars close by: not the moment for a long damage call
         self.mine: deque = deque(maxlen=400)         # (game time, distance driven) of your car
         self.gaps: dict[int, deque] = {}             # car -> (game time, its gap behind you in seconds)
         self.announced: set[int] = set()
         self.fast_at = -1e9
 
-    def update(self, now: float, me: dict, cars: list[dict]) -> str | None:
-        """me: {"v" m/s, "dist", "track_len", "time": the game's clock for the distances, "pits", "phase", "session", "driving", "car_class"};
+    def update(self, now: float, me: dict, cars: list[dict], free: int = ANYTHING) -> str | None:
+        """free: what the voice can say right now. me: {"v" m/s, "dist", "track_len", "time": the game's clock for the distances, "pits", "phase", "session", "driving", "car_class"};
         cars: [{"id", "x", "y", "z", "closing": m/s it comes nearer from behind, "same_way", "v", "dist", "pits", "car_class"}]"""
         if me["pits"] or not me["driving"] or me["phase"] in SILENT_PHASES or me["session"] in QUALIFYING:
             self.reset()
             return None
         if me["v"] < MIN_SPEED:
-            self.beside, self.seen, self.told = {}, {}, {LEFT: False, RIGHT: False}
+            self.beside, self.seen, self.told, self.crowded = {}, {}, {LEFT: False, RIGHT: False}, False
             return None
         cars = [c for c in cars if not c["pits"]]
         self._look_beside(now, cars)
-        call = self._what_to_say(now)
-        fast = self._look_behind(now, me, cars)
-        return call or (fast if not self.beside else None)
+        call = self._what_to_say(now, free)
+        fast = self._look_behind(now, me, cars, free == ANYTHING and not call and not self.beside)
+        return call or fast
 
     # ------------------------------------------------------------------ beside you
     def _look_beside(self, now: float, cars: list[dict]) -> None:
         here = {c["id"]: c for c in cars}
+        close = [c for c in cars if abs(c["x"]) < WIDE and abs(c["y"]) < HEIGHT and c["same_way"] > SAME_WAY]
+        self.next_one = {LEFT if c["x"] > 0 else RIGHT for c in close if abs(c["x"]) > NARROW and -NEXT_AHEAD < c["z"] < NEXT_BEHIND}
+        self.crowded = any(abs(c["z"]) < CROWD_M or 0 < c["z"] < CROWD_M + c["closing"] * 2.5 for c in close)
         for cid, state in list(self.beside.items()):
             c = here.get(cid)
             if c and -GONE < c["z"] < GONE + _early(c) and abs(c["x"]) < GONE_WIDE and abs(c["y"]) < HEIGHT:
@@ -109,22 +120,38 @@ class Spotter:
         for cid in [k for k in self.seen if k not in here]:
             del self.seen[cid]
 
-    def _what_to_say(self, now: float) -> str | None:
+    def _what_to_say(self, now: float, free: int) -> str | None:
+        """What is true now and the driver does not know yet. Whatever came and went while the voice was busy is never said."""
         there = {side: any(s["side"] == side for s in self.beside.values()) for side in (LEFT, RIGHT)}
-        new = [s for s in (LEFT, RIGHT) if there[s] and not self.told[s]]
-        gone = [s for s in (LEFT, RIGHT) if self.told[s] and not there[s]]
-        if not new and not gone:
-            if any(there.values()) and now - self.told_at >= STILL_EVERY_S:
-                self.told_at = now
-                return "still"
+        now_there = {side: any(s["side"] == side and s["gone"] is None for s in self.beside.values()) for side in (LEFT, RIGHT)}          # not one that is just leaving
+        for side in (LEFT, RIGHT):
+            if there[side]:
+                self.empty[side] = None
+            elif self.empty[side] is None:
+                self.empty[side] = now
+        if new := [s for s in (LEFT, RIGHT) if now_there[s] and not self.told[s]]:          # a car beside you always goes before "clear"
+            if free == NOTHING:
+                return None
+            self.told_at = now
+            for side in new:
+                self.told[side] = True
+            return "both" if all(now_there.values()) else f"car_{new[0]}"
+        if free != ANYTHING:
             return None
-        self.told, self.told_at = there, now
-        if new:                                      # a car beside you always goes before "clear"
-            return "both" if all(there.values()) else f"car_{new[0]}"
-        return "all_clear" if len(gone) == 2 else f"clear_{gone[0]}"
+        gone = [s for s in (LEFT, RIGHT) if self.told[s] and not there[s] and (s not in self.next_one or now - self.empty[s] >= NEXT_ONE_S)]
+        if gone:
+            self.told_at = now
+            for side in gone:
+                self.told[side] = False
+            return "all_clear" if len(gone) == 2 else f"clear_{gone[0]}"
+        if any(now_there.values()) and now - self.told_at >= STILL_AFTER_S and now - self.still_at >= STILL_EVERY_S:
+            self.told_at = self.still_at = now
+            return "still"
+        return None
 
     # ------------------------------------------------------------------ behind you
-    def _look_behind(self, now: float, me: dict, cars: list[dict]) -> str | None:
+    def _look_behind(self, now: float, me: dict, cars: list[dict], say: bool) -> str | None:
+        """Keeps every gap up to date; a faster car is only named when `say` (the voice is free and nobody is beside you)."""
         length, t = me["track_len"], me["time"]
         if length < 500 or (self.mine and t == self.mine[-1][0]):
             return None                              # the game gives new distances about 5 times a second
@@ -161,7 +188,7 @@ class Spotter:
         for cid in [k for k in self.gaps if k not in there]:
             del self.gaps[cid]
             self.announced.discard(cid)              # it passed you, or it is far away
-        if best is None or now - self.fast_at < FAST_PAUSE_S:
+        if best is None or not say or now - self.fast_at < FAST_PAUSE_S:
             return None
         self.announced.add(best[1])
         self.fast_at = now
@@ -169,18 +196,55 @@ class Spotter:
 
 
 # ------------------------------------------------------------------ the process
-NO_VOICE = 3                                         # exit code: Windows could not make the clips
+CROWD_M = 12.0                                       # a car this close: a damage call waits ...
+CROWD_WAIT_S, BESIDE_WAIT_S = 6.0, 12.0              # ... at most this long, and when a car stays beside you at most this long
+PAUSE_S = 0.15                                       # between two damage calls
+TOO_OLD_S = 25.0                                     # a damage call that had to wait longer than this is dropped
 
 
 class Caller:
-    """Joins the reading, the rules and the voice; run() calls step() over and over."""
+    """Joins the reading, the rules and the voice; run() calls step() over and over.
 
-    def __init__(self, read, voice):
+    A call is always finished; then comes what is true at that moment, so nothing outdated is said. Cars around you go before damage: damage calls wait for a
+    quiet moment, and a new car beside you is the only thing that cuts one off (it is said again later)."""
+
+    def __init__(self, read, voice, read_damage=None, condition=None):
         self.read, self.voice, self.spotter = read, voice, Spotter()
         self.game_t, self.new_at = None, 0.0
+        self.read_damage, self.condition, self.damage = read_damage, condition, Damage()
+        self.line: list[str] = []                    # damage calls still to say
+        self.line_at, self.saying = 0.0, None
 
     def step(self, now: float) -> bool:
         """One reading. False when the game has nothing to follow."""
+        busy = self._traffic(now)
+        if self.read_damage:
+            self._damage(now)
+        return busy
+
+    def _damage(self, now: float) -> None:
+        d = self.read_damage()
+        if d is None:
+            self.damage.reset()
+            self.line, self.saying = [], None
+            return
+        if self.condition:
+            self.condition.wanted = now
+        if new := self.damage.update(now, d, self.condition.answer if self.condition else None):
+            self.line, self.line_at = [c for c in self.line if c not in new] + new, now
+        if self.voice.speaking(now - PAUSE_S):
+            return
+        self.saying = None
+        waited = now - self.line_at
+        if self.line and (waited < BESIDE_WAIT_S if self.spotter.beside else waited < CROWD_WAIT_S and self.spotter.crowded):
+            return
+        if self.line and waited < TOO_OLD_S:
+            self.saying = self.line.pop(0)
+            self.voice.say(self.saying, now)
+        else:
+            self.line = []
+
+    def _traffic(self, now: float) -> bool:
         d = self.read()
         if d is None:
             self.spotter.reset()
@@ -192,22 +256,25 @@ class Caller:
             return True
         else:
             return True
-        call = self.spotter.update(now, d["me"], d["cars"])
-        if call and (call != "fast_behind" or not self.voice.speaking(now)):          # a car beside you may interrupt; a fast car behind waits for silence
+        speaking = self.voice.speaking(now)
+        call = self.spotter.update(now, d["me"], d["cars"], ANYTHING if not speaking else NEW_CAR if self.saying else NOTHING)
+        if call:
+            if speaking:                             # it cuts off a damage call
+                self.line.insert(0, self.saying)
+            self.saying = None
             self.voice.say(call, now)
         return True
 
 
 def run() -> None:
+    from simtracker.damage import Condition
     from simtracker.live import Live
     from simtracker.overlay import _alive
     from simtracker.voice import Voice
     parent = int(sys.argv[sys.argv.index("--parent") + 1]) if "--parent" in sys.argv else None
-    try:
-        voice = Voice()
-    except OSError:
-        sys.exit(NO_VOICE)
-    caller, look = Caller(Live().read_traffic, voice), 0.0
+    voice = Voice()
+    live = Live()
+    caller, look = Caller(live.read_traffic, voice, live.read_damage, Condition().start()), 0.0
     voice.say("on", time.monotonic())
     while True:
         now = time.monotonic()

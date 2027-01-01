@@ -124,7 +124,7 @@ class Live:
             slot = self._player_slot(208)
             if slot is None:
                 return None
-            info = ctypes.string_at(self._ptr + _SCORING, 112)
+            info = ctypes.string_at(self._ptr + _SCORING, 116)
             n = min(max(struct.unpack_from("<i", info, 104)[0], 0), _SLOTS)
             car_id = struct.unpack_from("<i", slot, 0)[0]
             rec = None
@@ -146,8 +146,27 @@ class Live:
             return None
         return {"t": t, "lap_no": struct.unpack_from("<i", slot, 20)[0], "lap_start": lap_start, "speed_ms": speed,
                 "track": _text(info, 0, 64), "track_len": track_len, "car_class": _text(rec, 200, 24),
-                "dist": dist, "sector": struct.unpack_from("<b", rec, 102)[0], "in_pits": bool(rec[198]),
+                "dist": dist, "sector": struct.unpack_from("<b", rec, 102)[0], "in_pits": bool(rec[198]), "driving": bool(info[115]),
                 "best_lap": best_lap, "last_lap": last_lap, "cur_s1": cur_s1, "cur_s12": cur_s12}
+
+    def read_damage(self) -> dict | None:
+        """The state of your own car after hits (see damage.py), or None while you have no car. "hit" changes with every new hit."""
+        if not self._open():
+            return None
+        try:
+            raw = self._player_slot(_SLOT)
+            info = ctypes.string_at(self._ptr + _SCORING, 116)
+        except (OSError, ValueError):
+            return None
+        if raw is None or not info[115] or info[108] == 9:            # not driving, or paused
+            return None
+        t, hit = struct.unpack_from("<d", raw, 12)[0], struct.unpack_from("<d", raw, 552)[0]
+        going = _placed(struct.unpack_from("<18d", raw, 160))[2]
+        wheels = [_SLOT - 4 * 260 + i * 260 for i in range(4)]        # front left, front right, rear left, rear right
+        if not all(math.isfinite(x) for x in (t, hit, *going)) or max(raw[544:552]) > 2:
+            return None
+        return {"car": struct.unpack_from("<i", raw, 0)[0], "t": t, "hit": hit, "going": going, "parts": bool(raw[542]), "dents": list(raw[544:552]),
+                "flat": [bool(raw[w + 177]) for w in wheels], "lost": [bool(raw[w + 178]) for w in wheels], "pits": struct.unpack_from("<i", raw, 600)[0] < 0}          # the pit lane is the sign of the sector number
 
     def read_traffic(self) -> dict | None:
         """What the spotter needs: {"me": your car, "cars": the others as seen from your seat} (see spotter.py). None while you have no car."""
